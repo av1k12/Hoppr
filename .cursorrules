@@ -1,0 +1,22 @@
+# Project: Campus Corridor Crowdsourced Delivery
+
+## Stack Constraints
+- Framework: React Native with Expo (managed workflow).
+- Language: TypeScript with strict mode enabled.
+- Navigation: Expo Router (file-based routing in /app).
+- Styling: NativeWind (Tailwind CSS). Avoid inline styles and StyleSheet unless dynamic values require it.
+- State & Realtime: Zustand for client state; Supabase JS client for backend and DB listeners.
+- Location/Geospatial: @turf/turf for local geometric bounds; expo-location for user coordinates.
+- Payments: @stripe/stripe-react-native. Do NOT use RevenueCat or In-App Purchases (this is a physical delivery service exempt under Apple Guideline 3.1.5).
+
+## Architecture Rules
+1. Never execute raw spatial bounding or matching calculations on the mobile client. Always offload to Supabase RPC calls.
+2. Store all financial values in integer cents, never floating-point dollars.
+3. Every screen interacting with order creation or walker check-in must check is_verified status before mounting.
+4. Keep functions modular: create single-purpose utility hooks in /hooks (e.g., useLiveOrder.ts, useActiveWalk.ts).
+5. Webhook logic and Stripe PaymentIntent creation must exist strictly in Supabase Edge Functions (/supabase/functions), never inside client files.
+
+## Workflow Directive
+- Do not generate placeholder screens.
+- Avoid introducing external UI component libraries (like NativeBase or React Native Paper). Use clean Tailwind primitives.
+- Follow Expo Router conventions: _layout.tsx, index.tsx, dynamic routes [id].tsx.
