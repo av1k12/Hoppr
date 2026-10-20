@@ -2,13 +2,13 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { DEV_TEST_EMAIL, tryDevSession } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
-import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 type AuthMode = 'signin' | 'signup';
+type FocusedField = 'email' | 'password' | null;
 
 export default function AuthView() {
   const colorScheme = useColorScheme() ?? 'light';
@@ -32,6 +33,8 @@ export default function AuthView() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [focusedField, setFocusedField] = useState<FocusedField>(null);
+  const [leadWidth, setLeadWidth] = useState(0);
 
   async function handleSignIn(nextEmail: string, nextPassword: string) {
     const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -113,153 +116,126 @@ export default function AuthView() {
 
   return (
     <KeyboardAvoidingView
-      style={[styles.screen, { backgroundColor: colors.background }]}
+      style={[styles.screen, { backgroundColor: '#FFFFFF' }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 36, paddingBottom: insets.bottom + 28 },
+          {
+            paddingTop: insets.top + 60,
+            paddingBottom: Math.max(insets.bottom, 16) + 16,
+          },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        <View style={[styles.mark, { backgroundColor: colors.accentSoft }]}>
-          <Ionicons name="walk-outline" size={28} color={colors.accent} />
-        </View>
-        <Text style={[styles.eyebrow, { color: colors.accent }]}>CAMPUS CORRIDOR</Text>
-        <Text style={[styles.title, { color: colors.text }]}>
-          {isSignIn ? 'Sign in' : 'Create account'}
-        </Text>
-        <Text style={[styles.subtitle, { color: colors.muted }]}>
-          {isSignIn
-            ? 'Sign in to walk campus routes or request a drop.'
-            : 'Create an account with email and password to get started.'}
-        </Text>
-
-        <View style={styles.toggle}>
-          <TouchableOpacity
-            onPress={() => {
-              setMode('signin');
-              setError(null);
-            }}
-            style={[
-              styles.toggleItem,
-              {
-                backgroundColor: isSignIn ? colors.selectedBg : colors.inputBg,
-                borderColor: isSignIn ? colors.selectedBg : colors.border,
-              },
-            ]}
+        <View style={styles.heroBlock}>
+          <Text
+            style={styles.titleLead}
+            onLayout={(event) => setLeadWidth(event.nativeEvent.layout.width)}
           >
-            <Text style={[styles.toggleText, { color: isSignIn ? colors.selectedText : colors.text }]}>
-              Sign In
-            </Text>
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => {
-              setMode('signup');
-              setError(null);
-            }}
-            style={[
-              styles.toggleItem,
-              {
-                backgroundColor: !isSignIn ? colors.selectedBg : colors.inputBg,
-                borderColor: !isSignIn ? colors.selectedBg : colors.border,
-              },
-            ]}
+            {isSignIn ? 'Welcome to' : 'Join'}
+          </Text>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.5}
+            style={[styles.titleBrand, leadWidth > 0 ? { width: leadWidth } : null]}
           >
-            <Text style={[styles.toggleText, { color: !isSignIn ? colors.selectedText : colors.text }]}>
-              Create Account
-            </Text>
-          </TouchableOpacity>
+            Hoppr
+          </Text>
         </View>
 
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
-          <Text style={[styles.label, { color: colors.muted }]}>Email</Text>
-          <TextInput
-            value={email}
-            onChangeText={(value) => {
-              setEmail(value);
-              if (error) setError(null);
+        <Text style={styles.label}>Email</Text>
+        <TextInput
+          value={email}
+          onChangeText={(value) => {
+            setEmail(value);
+            if (error) setError(null);
+          }}
+          onFocus={() => setFocusedField('email')}
+          onBlur={() => setFocusedField((current) => (current === 'email' ? null : current))}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="email-address"
+          textContentType="emailAddress"
+          autoComplete="email"
+          placeholder="you@campus.edu"
+          placeholderTextColor="#9CA3AF"
+          editable={!submitting}
+          style={[
+            styles.input,
+            focusedField === 'email' && styles.inputFocused,
+            error ? styles.inputError : null,
+            { color: colors.text },
+          ]}
+        />
+
+        <Text style={styles.label}>Password</Text>
+        <TextInput
+          value={password}
+          onChangeText={(value) => {
+            setPassword(value);
+            if (error) setError(null);
+          }}
+          onFocus={() => setFocusedField('password')}
+          onBlur={() => setFocusedField((current) => (current === 'password' ? null : current))}
+          secureTextEntry
+          textContentType={isSignIn ? 'password' : 'newPassword'}
+          autoComplete={isSignIn ? 'password' : 'new-password'}
+          placeholder="At least 6 characters"
+          placeholderTextColor="#9CA3AF"
+          editable={!submitting}
+          style={[
+            styles.input,
+            focusedField === 'password' && styles.inputFocused,
+            error ? styles.inputError : null,
+            { color: colors.text },
+          ]}
+        />
+
+        {error ? <Text style={styles.error}>{error}</Text> : null}
+
+        <TouchableOpacity
+          onPress={handleSubmit}
+          disabled={submitting}
+          activeOpacity={0.85}
+          style={[styles.button, submitting && styles.disabled]}
+        >
+          {submitting ? (
+            <ActivityIndicator color="#FFFFFF" />
+          ) : (
+            <Text style={styles.buttonText}>{isSignIn ? "Let's Hop" : 'Join Hoppr'}</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.switchRow}>
+          <Text style={styles.switchCopy}>
+            {isSignIn ? "Don't have an account? " : 'Already have an account? '}
+          </Text>
+          <Pressable
+            onPress={() => {
+              setMode(isSignIn ? 'signup' : 'signin');
+              setError(null);
             }}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            textContentType="emailAddress"
-            autoComplete="email"
-            placeholder="you@campus.edu"
-            placeholderTextColor={colors.hint}
-            editable={!submitting}
-            style={[
-              styles.input,
-              {
-                color: colors.text,
-                backgroundColor: colors.inputBg,
-                borderColor: error ? colors.error : colors.border,
-              },
-            ]}
-          />
-
-          <Text style={[styles.label, { color: colors.muted }]}>Password</Text>
-          <TextInput
-            value={password}
-            onChangeText={(value) => {
-              setPassword(value);
-              if (error) setError(null);
-            }}
-            secureTextEntry
-            textContentType={isSignIn ? 'password' : 'newPassword'}
-            autoComplete={isSignIn ? 'password' : 'new-password'}
-            placeholder="At least 6 characters"
-            placeholderTextColor={colors.hint}
-            editable={!submitting}
-            style={[
-              styles.input,
-              {
-                color: colors.text,
-                backgroundColor: colors.inputBg,
-                borderColor: error ? colors.error : colors.border,
-              },
-            ]}
-          />
-
-          {error ? <Text style={[styles.error, { color: colors.error }]}>{error}</Text> : null}
-
-          <TouchableOpacity
-            onPress={handleSubmit}
+            hitSlop={8}
             disabled={submitting}
-            activeOpacity={0.85}
-            style={[
-              styles.button,
-              { backgroundColor: colors.buttonBg },
-              submitting && styles.disabled,
-            ]}
           >
-            {submitting ? (
-              <ActivityIndicator color={colors.buttonText} />
-            ) : (
-              <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                {isSignIn ? 'Sign In' : 'Create Account'}
-              </Text>
-            )}
-          </TouchableOpacity>
+            <Text style={styles.switchAction}>{isSignIn ? 'Sign up' : 'Sign in'}</Text>
+          </Pressable>
         </View>
+
+        <View style={styles.footerSpacer} />
 
         {__DEV__ ? (
           <TouchableOpacity
             onPress={handleDevBypass}
             disabled={submitting}
-            activeOpacity={0.85}
-            style={[
-              styles.devButton,
-              { backgroundColor: colors.infoSoft, borderColor: colors.info },
-              submitting && styles.disabled,
-            ]}
+            activeOpacity={0.7}
+            style={[styles.devButton, submitting && styles.disabled]}
           >
-            <Ionicons name="flask-outline" size={16} color={colors.info} />
-            <Text style={[styles.devButtonText, { color: colors.info }]}>
-              Continue as {DEV_TEST_EMAIL}
-            </Text>
+            <Text style={styles.devButtonText}>Continue as {DEV_TEST_EMAIL}</Text>
           </TouchableOpacity>
         ) : null}
       </ScrollView>
@@ -272,102 +248,103 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   content: {
-    paddingHorizontal: 20,
+    flexGrow: 1,
+    paddingHorizontal: 24,
   },
-  mark: {
-    width: 56,
-    height: 56,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 18,
+  heroBlock: {
+    marginBottom: 36,
   },
-  eyebrow: {
-    fontSize: 11,
+  titleLead: {
+    fontSize: 32,
     fontWeight: '700',
-    letterSpacing: 1.4,
-    marginBottom: 8,
+    lineHeight: 36,
+    color: '#111827',
   },
-  title: {
-    fontSize: 30,
-    fontWeight: '700',
-    letterSpacing: -0.6,
-    marginBottom: 8,
-  },
-  subtitle: {
-    fontSize: 15,
-    lineHeight: 22,
-    marginBottom: 20,
-  },
-  toggle: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 18,
-  },
-  toggleItem: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  toggleText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  card: {
-    padding: 18,
-    borderRadius: 16,
-    borderWidth: 1,
+  titleBrand: {
+    fontSize: 64,
+    fontWeight: '900',
+    lineHeight: 68,
+    letterSpacing: -1,
+    color: '#FF5A00',
+    marginTop: -4,
   },
   label: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
     letterSpacing: 0.8,
     textTransform: 'uppercase',
+    color: '#9CA3AF',
     marginBottom: 8,
   },
   input: {
-    borderWidth: 1,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
+    height: 56,
+    borderRadius: 16,
+    paddingHorizontal: 16,
     fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 14,
+    fontWeight: '500',
+    backgroundColor: '#F3F4F6',
+    borderWidth: 1,
+    borderColor: 'transparent',
+    marginBottom: 18,
+  },
+  inputFocused: {
+    borderColor: '#FF5A00',
+  },
+  inputError: {
+    borderColor: '#DC2626',
   },
   error: {
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 18,
-    marginBottom: 12,
+    color: '#DC2626',
+    marginTop: -6,
+    marginBottom: 14,
   },
   button: {
-    minHeight: 52,
-    borderRadius: 16,
+    height: 56,
+    borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 4,
+    backgroundColor: '#FF5A00',
+    marginTop: 8,
   },
   buttonText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
+    color: '#FFFFFF',
   },
-  disabled: {
-    opacity: 0.5,
+  switchRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 20,
+  },
+  switchCopy: {
+    fontSize: 15,
+    color: '#6B7280',
+  },
+  switchAction: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FF5A00',
+  },
+  footerSpacer: {
+    flexGrow: 1,
+    minHeight: 48,
   },
   devButton: {
-    marginTop: 18,
-    minHeight: 48,
-    borderRadius: 16,
-    borderWidth: 1,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    paddingVertical: 12,
   },
   devButtonText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '500',
+    color: '#9CA3AF',
+  },
+  disabled: {
+    opacity: 0.5,
   },
 });

@@ -1,6 +1,7 @@
 import CachedImage from '@/components/CachedImage';
 import MapViewContainer from '@/components/MapViewContainer';
 import OrderTrackingSheet from '@/components/OrderTrackingSheet';
+import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -32,7 +33,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const BASE_DELIVERY_FEE_CENTS = 300;
 const PLATFORM_FEE_CENTS = 99;
@@ -713,7 +714,7 @@ export default function RequesterScreen() {
     isConnected;
   const contentStyle = [
     styles.content,
-    { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 110 },
+    { paddingTop: 8, paddingBottom: 28 },
   ];
   const refreshControl = (
     <RefreshControl
@@ -721,7 +722,7 @@ export default function RequesterScreen() {
       onRefresh={handleRefresh}
       tintColor={colors.accent}
       colors={[colors.accent]}
-      progressViewOffset={insets.top + 12}
+      progressViewOffset={8}
     />
   );
   const waitingForWalkerGps =
@@ -730,12 +731,14 @@ export default function RequesterScreen() {
     !walkerPoint;
   if (loading) {
     return (
-      <View style={[styles.centered, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={[styles.loadingLabel, { color: colors.muted }]}>
-          Loading campus kitchens…
-        </Text>
-      </View>
+      <SafeAreaView style={styles.safeScreen} edges={['top']}>
+        <View style={[styles.centered, { backgroundColor: colors.background }]}>
+          <ActivityIndicator size="large" color={colors.accent} />
+          <Text style={[styles.loadingLabel, { color: colors.muted }]}>
+            Loading campus kitchens…
+          </Text>
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -743,7 +746,13 @@ export default function RequesterScreen() {
     const selectedTipCents = tipAmountCents();
 
     return (
-      <>
+      <SafeAreaView style={styles.safeScreen} edges={['top']}>
+      <View style={styles.pageHeader}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+          Delivered!
+        </Text>
+        <ProfileHeaderButton />
+      </View>
       <ScrollView
         style={[styles.screen, { backgroundColor: colors.background }]}
         contentContainerStyle={contentStyle}
@@ -752,8 +761,6 @@ export default function RequesterScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        <Text style={[styles.eyebrow, { color: colors.accent }]}>COMPLETE</Text>
-        <Text style={[styles.title, { color: colors.text }]}>Delivered!</Text>
         <Text style={[styles.subtitle, { color: colors.muted }]}>
           Your Hopper dropped the order at {activeOrder.dropoffName}. Rate the drop and add a tip if you want.
         </Text>
@@ -896,7 +903,7 @@ export default function RequesterScreen() {
           <Text style={[styles.cancelText, { color: colors.muted }]}>Skip</Text>
         </TouchableOpacity>
       </ScrollView>
-      </>
+      </SafeAreaView>
     );
   }
 
@@ -956,7 +963,13 @@ export default function RequesterScreen() {
   }
 
   return (
-    <>
+    <SafeAreaView style={styles.safeScreen} edges={['top']}>
+    <View style={styles.pageHeader}>
+      <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+        Deliver to Your Dorm
+      </Text>
+      <ProfileHeaderButton />
+    </View>
     <ScrollView
       style={[styles.screen, { backgroundColor: colors.background }]}
       contentContainerStyle={contentStyle}
@@ -965,7 +978,6 @@ export default function RequesterScreen() {
       alwaysBounceVertical
       refreshControl={refreshControl}
     >
-      <Text style={[styles.title, { color: colors.text }]}>Deliver to Your Dorm</Text>
       <Text style={[styles.subtitle, { color: colors.muted }]}>
         Pick a kitchen and a dorm. We’ll match a Hopper already walking that way.
       </Text>
@@ -1334,11 +1346,25 @@ export default function RequesterScreen() {
         </View>
       </Modal>
     </ScrollView>
-    </>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeScreen: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  pageHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+  },
   screen: {
     flex: 1,
   },
@@ -1365,10 +1391,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   title: {
-    fontSize: 30,
+    flex: 1,
+    fontSize: 28,
     fontWeight: '700',
     letterSpacing: -0.6,
-    marginBottom: 8,
   },
   subtitle: {
     fontSize: 15,

@@ -1,5 +1,6 @@
 import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
+import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -33,7 +34,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 type ActiveDelivery = {
   order: Order;
@@ -150,7 +151,6 @@ function StatusBadge({
 export default function WalkerScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
-  const insets = useSafeAreaInsets();
   const [nodes, setNodes] = useState<CampusNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
@@ -1094,7 +1094,7 @@ export default function WalkerScreen() {
   const isOnTheWay = activeDelivery?.order.status === 'picked_up' && !arrivedAtDorm;
   const contentStyle = [
     styles.content,
-    { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 110 },
+    { paddingTop: 8, paddingBottom: 28 },
   ];
   const refreshControl = (
     <RefreshControl
@@ -1102,7 +1102,7 @@ export default function WalkerScreen() {
       onRefresh={handleRefresh}
       tintColor={colors.accent}
       colors={[colors.accent]}
-      progressViewOffset={insets.top + 12}
+      progressViewOffset={8}
     />
   );
 
@@ -1174,11 +1174,13 @@ export default function WalkerScreen() {
 
   if (loading) {
     return (
-      <View style={[styles.centered, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.accent} />
-        <Text style={[styles.loadingLabel, { color: colors.muted }]}>Finding campus routes…</Text>
-        {incomingOfferModal}
-      </View>
+      <SafeAreaView style={styles.safeScreen} edges={['top']}>
+        <View style={[styles.centered, { backgroundColor: colors.background }]}>
+          <ActivityIndicator size="large" color={colors.accent} />
+          <Text style={[styles.loadingLabel, { color: colors.muted }]}>Finding campus routes…</Text>
+          {incomingOfferModal}
+        </View>
+      </SafeAreaView>
     );
   }
 
@@ -1230,7 +1232,13 @@ export default function WalkerScreen() {
   }
 
   return (
-    <>
+    <SafeAreaView style={styles.safeScreen} edges={['top']}>
+      <View style={styles.pageHeader}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+          Start a Hop
+        </Text>
+        <ProfileHeaderButton />
+      </View>
       <ScrollView
         style={[styles.screen, { backgroundColor: colors.background }]}
         contentContainerStyle={contentStyle}
@@ -1239,7 +1247,6 @@ export default function WalkerScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        <Text style={[styles.title, { color: colors.text }]}>Start a Hop</Text>
         <Text style={[styles.subtitle, { color: colors.muted }]}>
           Share where you’re headed. Pending drops to that dorm will appear for you to accept or decline.
         </Text>
@@ -1451,11 +1458,25 @@ export default function WalkerScreen() {
         orderId={null}
         onClose={() => setSafetyVisible(false)}
       />
-    </>
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
+  safeScreen: {
+    flex: 1,
+    backgroundColor: '#FFFFFF',
+  },
+  pageHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 8,
+    gap: 12,
+    backgroundColor: '#FFFFFF',
+  },
   screen: {
     flex: 1,
   },
@@ -1479,10 +1500,10 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   title: {
-    fontSize: 30,
+    flex: 1,
+    fontSize: 28,
     fontWeight: '700',
     letterSpacing: -0.6,
-    marginBottom: 8,
   },
   subtitle: {
     fontSize: 15,

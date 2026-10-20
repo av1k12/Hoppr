@@ -1,0 +1,8 @@
+# Minimal Supabase config for Edge Functions + local CLI.
+# Project ref is taken from `supabase link` / dashboard when deploying.
+
+[functions.send-campus-code]
+verify_jwt = true
+
+[functions.verify-campus-code]
+verify_jwt = true

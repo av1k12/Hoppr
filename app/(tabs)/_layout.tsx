@@ -1,4 +1,3 @@
-import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
@@ -12,24 +11,14 @@ export default function TabLayout() {
   return (
     <Tabs
       screenOptions={{
-        headerShown: true,
-        headerTransparent: true,
-        headerTitle: '',
-        headerShadowVisible: false,
-        headerRight: () => <ProfileHeaderButton />,
+        headerShown: false,
         tabBarActiveTintColor: colors.tint,
         tabBarInactiveTintColor: colors.tabInactive,
         tabBarShowLabel: true,
         tabBarHideOnKeyboard: true,
         tabBarLabelStyle: styles.tabLabel,
         tabBarItemStyle: styles.tabItem,
-        tabBarStyle: [
-          styles.tabBar,
-          {
-            backgroundColor: colors.tabBar,
-            borderColor: colors.border,
-          },
-        ],
+        tabBarStyle: styles.tabBar,
       }}
     >
       <Tabs.Screen
@@ -60,15 +49,12 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 18,
-    height: 72,
-    borderRadius: 24,
-    borderWidth: StyleSheet.hairlineWidth,
+    backgroundColor: '#FFFFFF',
+    borderTopWidth: 1,
+    borderTopColor: '#E5E7EB',
+    height: 84,
     paddingTop: 8,
-    paddingBottom: 8,
+    paddingBottom: 10,
   },
   tabItem: {
     borderRadius: 16,

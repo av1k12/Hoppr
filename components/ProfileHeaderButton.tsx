@@ -25,7 +25,7 @@ export default function ProfileHeaderButton() {
 
 const styles = StyleSheet.create({
   hit: {
-    paddingRight: 16,
+    flexShrink: 0,
   },
   pressed: {
     opacity: 0.7,

@@ -1,7 +1,6 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { playSuccessSound } from '@/lib/audio';
-import { ensureAuthenticatedUser } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
 import { Profile } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
@@ -21,7 +20,6 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const TEST_CODE = '1234';
 const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
 
 type VerificationModalProps = {
@@ -30,6 +28,18 @@ type VerificationModalProps = {
   onClose: () => void;
   onVerified?: (profile: Profile) => void;
 };
+
+function functionErrorMessage(error: unknown, data: unknown, fallback: string): string {
+  if (data && typeof data === 'object' && 'error' in data) {
+    const message = (data as { error?: unknown }).error;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  if (error && typeof error === 'object' && 'message' in error) {
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.trim()) return message;
+  }
+  return fallback;
+}
 
 export default function VerificationModal({
   visible,
@@ -46,6 +56,7 @@ export default function VerificationModal({
   const [codeSent, setCodeSent] = useState(false);
   const [emailError, setEmailError] = useState<string | null>(null);
   const [codeError, setCodeError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
@@ -56,10 +67,11 @@ export default function VerificationModal({
     setCodeSent(false);
     setEmailError(null);
     setCodeError(null);
+    setSending(false);
     setSubmitting(false);
   }, [visible, initialEmail]);
 
-  function handleSendCode() {
+  async function handleSendCode() {
     const email = campusEmail.trim().toLowerCase();
     if (!EDU_EMAIL.test(email)) {
       setEmailError('Use your university email ending in .edu.');
@@ -67,62 +79,76 @@ export default function VerificationModal({
       return;
     }
 
+    setSending(true);
     setEmailError(null);
     setCode('');
     setCodeError(null);
-    setCodeSent(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+
+    try {
+      const { data, error } = await supabase.functions.invoke('send-campus-code', {
+        body: { email },
+      });
+
+      if (error || (data && typeof data === 'object' && 'error' in data && data.error)) {
+        throw new Error(
+          functionErrorMessage(error, data, 'Failed to send the campus code. Try again.')
+        );
+      }
+
+      setCodeSent(true);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (err: unknown) {
+      const message =
+        err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+          ? err.message
+          : 'Failed to send the campus code. Try again.';
+      setEmailError(message);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      setSending(false);
+    }
   }
 
   async function handleVerify() {
-    if (code.trim() !== TEST_CODE) {
-      setCodeError('That code doesn’t match. Use 1234 for this campus preview.');
+    const email = campusEmail.trim().toLowerCase();
+    const nextCode = code.trim();
+    if (!/^\d{4}$/.test(nextCode)) {
+      setCodeError('Enter the 4-digit code from your email.');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
 
     setSubmitting(true);
     setCodeError(null);
+
     try {
-      const user = await ensureAuthenticatedUser();
-      const payload = {
-        is_verified: true,
-        student_id_verified: true,
-        campus_email: campusEmail.trim().toLowerCase(),
-      };
+      const { data, error } = await supabase.functions.invoke('verify-campus-code', {
+        body: { email, code: nextCode },
+      });
 
-      const { data, error } = await supabase
-        .from('profiles')
-        .update(payload)
-        .eq('id', user.id)
-        .select('*')
-        .maybeSingle();
+      if (error || (data && typeof data === 'object' && 'error' in data && data.error)) {
+        throw new Error(functionErrorMessage(error, data, 'Incorrect or expired code.'));
+      }
 
-      if (error) throw error;
-
-      let nextProfile = data as Profile | null;
-      if (!nextProfile) {
-        const { data: upserted, error: upsertError } = await supabase
-          .from('profiles')
-          .upsert({
-            id: user.id,
-            email: user.email ?? campusEmail.trim().toLowerCase(),
-            full_name: user.user_metadata?.full_name ?? 'Campus member',
-            ...payload,
-          })
-          .select('*')
-          .single();
-
-        if (upsertError) throw upsertError;
-        nextProfile = upserted as Profile;
+      const profile =
+        data && typeof data === 'object' && 'profile' in data
+          ? ((data as { profile?: Profile }).profile ?? null)
+          : null;
+      if (!profile) {
+        throw new Error('Verification succeeded but no profile was returned.');
       }
 
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onVerified?.(nextProfile);
+      onVerified?.(profile);
       onClose();
-    } catch (err: any) {
-      setCodeError(err.message || 'Failed to verify your campus ID.');
+    } catch (err: unknown) {
+      const message =
+        err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
+          ? err.message
+          : 'Failed to verify your campus ID.';
+      setCodeError(message);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       setSubmitting(false);
     }
@@ -153,9 +179,8 @@ export default function VerificationModal({
             </TouchableOpacity>
           </View>
           <Text style={[styles.lead, { color: colors.muted }]}>
-            Walkers and requesters share dorms, dining halls, and late-night routes. Verifying a
-            .edu address keeps Campus Corridor limited to students and builds trust before anyone
-            carries a drop.
+            Students share dorms, dining halls, and late-night routes. Verifying a .edu address
+            keeps Hoppr limited to campus and builds trust before anyone carries a drop.
           </Text>
 
           <Text style={[styles.fieldLabel, { color: colors.muted }]}>University email</Text>
@@ -170,7 +195,7 @@ export default function VerificationModal({
             keyboardType="email-address"
             placeholder="you@purdue.edu"
             placeholderTextColor={colors.hint}
-            editable={!submitting}
+            editable={!sending && !submitting}
             style={[
               styles.input,
               {
@@ -184,17 +209,26 @@ export default function VerificationModal({
             <Text style={[styles.errorText, { color: colors.error }]}>{emailError}</Text>
           ) : (
             <Text style={[styles.hint, { color: colors.hint }]}>
-              Must end in .edu. We’ll send a 4-digit campus code.
+              Must end in .edu. We’ll email a 4-digit campus code that expires in 10 minutes.
             </Text>
           )}
 
           {!codeSent ? (
             <TouchableOpacity
               onPress={handleSendCode}
+              disabled={sending}
               activeOpacity={0.85}
-              style={[styles.button, { backgroundColor: colors.buttonBg }]}
+              style={[
+                styles.button,
+                { backgroundColor: colors.buttonBg },
+                sending && styles.buttonDisabled,
+              ]}
             >
-              <Text style={[styles.buttonText, { color: colors.buttonText }]}>Send Code</Text>
+              {sending ? (
+                <ActivityIndicator color={colors.buttonText} />
+              ) : (
+                <Text style={[styles.buttonText, { color: colors.buttonText }]}>Send Code</Text>
+              )}
             </TouchableOpacity>
           ) : (
             <>
@@ -207,7 +241,7 @@ export default function VerificationModal({
                 }}
                 keyboardType="number-pad"
                 maxLength={4}
-                placeholder="1234"
+                placeholder="••••"
                 placeholderTextColor={colors.hint}
                 editable={!submitting}
                 style={[
@@ -224,7 +258,7 @@ export default function VerificationModal({
                 <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
               ) : (
                 <Text style={[styles.hint, { color: colors.hint }]}>
-                  Preview code is 1234. Check your campus inbox in production.
+                  Check your campus inbox for the 4-digit code.
                 </Text>
               )}
               <TouchableOpacity
@@ -244,6 +278,16 @@ export default function VerificationModal({
                     Verify Campus ID
                   </Text>
                 )}
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleSendCode}
+                disabled={sending || submitting}
+                activeOpacity={0.8}
+                style={styles.resendLink}
+              >
+                <Text style={[styles.resendText, { color: colors.accent }]}>
+                  {sending ? 'Sending…' : 'Resend code'}
+                </Text>
               </TouchableOpacity>
             </>
           )}
@@ -339,5 +383,15 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: -0.2,
+  },
+  resendLink: {
+    alignItems: 'center',
+    marginTop: 14,
+    minHeight: 36,
+    justifyContent: 'center',
+  },
+  resendText: {
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
