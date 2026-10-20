@@ -13,6 +13,7 @@ export interface Profile {
   student_id_verified?: boolean | null;
   campus_email?: string | null;
   default_dorm_id?: string | null;
+  notifications_enabled?: boolean | null;
   stripe_account_id?: string | null;
   rating_avg: number;
   created_at: string;

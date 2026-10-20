@@ -1,13 +1,14 @@
 import {
   BASE_EARNING_CENTS,
   EarningsEmptyState,
-  EarningsHistoryRow,
   EarningsSummary,
   type EarningsDelivery,
 } from '@/components/EarningsSummary';
+import OrderHistoryModal from '@/components/OrderHistoryModal';
+import { SettingsGroup, SettingsRow, SettingsToggleRow } from '@/components/SettingsRow';
 import VerificationModal from '@/components/VerificationModal';
 import { useColorScheme } from '@/components/useColorScheme';
-import { theme, ThemeColors } from '@/constants/Colors';
+import { theme } from '@/constants/Colors';
 import {
   HEALTH_CHECK_ORDER,
   runDiagnostics,
@@ -15,7 +16,7 @@ import {
 } from '@/lib/healthCheck';
 import { resetDevData, seedDemoScenario } from '@/lib/seedTestData';
 import { supabase } from '@/lib/supabase';
-import { useAppStore, type AppearancePreference } from '@/stores/app';
+import { useAppStore } from '@/stores/app';
 import { CampusNode, Order, Profile } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, router } from 'expo-router';
@@ -24,34 +25,21 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Linking,
+  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const APPEARANCE_OPTIONS: { key: AppearancePreference; label: string }[] = [
-  { key: 'system', label: 'System' },
-  { key: 'dark', label: 'Dark' },
-  { key: 'light', label: 'Light' },
-];
-
-function cardElevation(colors: ThemeColors, isDark: boolean) {
-  return Platform.select({
-    ios: {
-      shadowColor: colors.shadow,
-      shadowOpacity: isDark ? 0.35 : 0.07,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 8 },
-    },
-    android: { elevation: 3 },
-    default: {},
-  });
-}
+const SUPPORT_PHONE_DISPLAY = '513-331-4504';
+const SUPPORT_SMS = 'sms:5133314504';
 
 function initialsFor(email: string | null, name?: string | null) {
   const fromName = name
@@ -62,20 +50,28 @@ function initialsFor(email: string | null, name?: string | null) {
     .join('');
   if (fromName) return fromName.toUpperCase();
   if (email) return email.slice(0, 2).toUpperCase();
-  return 'CC';
+  return 'H';
+}
+
+function displayNameFor(profile: Profile | null, email: string) {
+  const name = profile?.full_name?.trim();
+  if (name) return name;
+  const local = email.split('@')[0];
+  if (!local) return 'Hopper user';
+  return local.charAt(0).toUpperCase() + local.slice(1);
+}
+
+function formatCents(cents: number) {
+  return `$${(cents / 100).toFixed(2)}`;
 }
 
 export default function ProfileScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
-  const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
-  const elevation = cardElevation(colors, isDark);
 
   const email = useAppStore((state) => state.email);
-  const appearance = useAppStore((state) => state.appearance);
   const pushNotificationsEnabled = useAppStore((state) => state.pushNotificationsEnabled);
-  const setAppearance = useAppStore((state) => state.setAppearance);
   const setPushNotificationsEnabled = useAppStore((state) => state.setPushNotificationsEnabled);
   const signOut = useAppStore((state) => state.signOut);
 
@@ -84,8 +80,16 @@ export default function ProfileScreen() {
   const [completedDeliveries, setCompletedDeliveries] = useState<EarningsDelivery[]>([]);
   const [loading, setLoading] = useState(true);
   const [savingDorm, setSavingDorm] = useState(false);
+  const [savingName, setSavingName] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [verificationVisible, setVerificationVisible] = useState(false);
+  const [historyVisible, setHistoryVisible] = useState(false);
+  const [nameEditVisible, setNameEditVisible] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [personalOpen, setPersonalOpen] = useState(false);
+  const [dormOpen, setDormOpen] = useState(false);
+  const [earningsOpen, setEarningsOpen] = useState(false);
+  const [devOpen, setDevOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthReport, setHealthReport] = useState<DiagnosticReport | null>(null);
@@ -105,24 +109,11 @@ export default function ProfileScreen() {
     const rows = (data ?? []) as Array<
       Pick<Order, 'id' | 'dropoff_node_id' | 'created_at' | 'matched_at' | 'tip_amount'>
     >;
-    const dropoffIds = [...new Set(rows.map((row) => row.dropoff_node_id))];
-    const namesById = new Map<string, string>();
-
-    if (dropoffIds.length > 0) {
-      const { data: dropoffs } = await supabase
-        .from('campus_nodes')
-        .select('id, name')
-        .in('id', dropoffIds);
-
-      for (const node of dropoffs ?? []) {
-        namesById.set(node.id, node.name);
-      }
-    }
 
     setCompletedDeliveries(
       rows.map((row) => ({
         id: row.id,
-        dropoffName: namesById.get(row.dropoff_node_id) ?? 'Campus dropoff',
+        dropoffName: 'Campus dropoff',
         completedAt: row.matched_at ?? row.created_at,
         tipAmountCents: row.tip_amount ?? 0,
       }))
@@ -142,8 +133,13 @@ export default function ProfileScreen() {
       if (profileResult.error) throw profileResult.error;
       if (nodesResult.error) throw nodesResult.error;
 
-      setProfile((profileResult.data as Profile | null) ?? null);
+      const nextProfile = (profileResult.data as Profile | null) ?? null;
+      setProfile(nextProfile);
       setNodes(nodesResult.data ?? []);
+
+      if (typeof nextProfile?.notifications_enabled === 'boolean') {
+        await setPushNotificationsEnabled(nextProfile.notifications_enabled);
+      }
 
       if (userData?.user) {
         await loadCompletedDeliveries(userData.user.id);
@@ -155,11 +151,73 @@ export default function ProfileScreen() {
     } finally {
       setLoading(false);
     }
-  }, [loadCompletedDeliveries]);
+  }, [loadCompletedDeliveries, setPushNotificationsEnabled]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  async function persistFullName(nextRaw: string) {
+    const next = nextRaw.trim();
+    if (!next) {
+      Alert.alert('Name required', 'Enter a display name to continue.');
+      return;
+    }
+
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData?.user) {
+      Alert.alert('Authentication', 'Sign in is required to update your name.');
+      return;
+    }
+
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setSavingName(true);
+    const previous = profile;
+    setProfile((current) => (current ? { ...current, full_name: next } : current));
+
+    try {
+      const { data, error } = await supabase
+        .from('profiles')
+        .update({ full_name: next })
+        .eq('id', userData.user.id)
+        .select('*')
+        .maybeSingle();
+
+      if (error) throw error;
+      if (data) setProfile(data as Profile);
+      setNameEditVisible(false);
+    } catch (err: any) {
+      setProfile(previous);
+      Alert.alert('Error', err.message || 'Failed to save your name.');
+    } finally {
+      setSavingName(false);
+    }
+  }
+
+  function handleEditName() {
+    const current = profile?.full_name?.trim() || name;
+    if (Platform.OS === 'ios') {
+      Alert.prompt(
+        'Edit name',
+        'This is how other students see you on Hopper.',
+        [
+          { text: 'Cancel', style: 'cancel' },
+          {
+            text: 'Save',
+            onPress: (value?: string) => {
+              if (value != null) void persistFullName(value);
+            },
+          },
+        ],
+        'plain-text',
+        current
+      );
+      return;
+    }
+
+    setNameDraft(current);
+    setNameEditVisible(true);
+  }
 
   async function handleSelectDorm(nodeId: string) {
     const { data: userData } = await supabase.auth.getUser();
@@ -183,11 +241,39 @@ export default function ProfileScreen() {
 
       if (error) throw error;
       if (data) setProfile(data as Profile);
+      setDormOpen(false);
     } catch (err: any) {
       setProfile(previous);
       Alert.alert('Error', err.message || 'Failed to save your default dorm.');
     } finally {
       setSavingDorm(false);
+    }
+  }
+
+  async function handleNotificationsChange(enabled: boolean) {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    const previous = pushNotificationsEnabled;
+    await setPushNotificationsEnabled(enabled);
+    setProfile((current) =>
+      current ? { ...current, notifications_enabled: enabled } : current
+    );
+
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData?.user) return;
+
+    try {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ notifications_enabled: enabled })
+        .eq('id', userData.user.id);
+
+      if (error) throw error;
+    } catch (err: any) {
+      await setPushNotificationsEnabled(previous);
+      setProfile((current) =>
+        current ? { ...current, notifications_enabled: previous } : current
+      );
+      Alert.alert('Error', err.message || 'Failed to save notification preference.');
     }
   }
 
@@ -279,8 +365,36 @@ export default function ProfileScreen() {
     }
   }
 
+  function handleSafetyPress() {
+    Linking.openURL('tel:911').catch(() => {
+      Alert.alert('Unable to call', 'Could not open the phone dialer.');
+    });
+  }
+
+  function handleSupportPress() {
+    Alert.alert(
+      'Help & Support',
+      `For any questions or concerns, please reach out to ${SUPPORT_PHONE_DISPLAY}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Message',
+          onPress: () => {
+            Linking.openURL(SUPPORT_SMS).catch(() => {
+              Alert.alert('Unable to message', 'Could not open Messages.');
+            });
+          },
+        },
+        { text: 'OK' },
+      ]
+    );
+  }
+
   const displayEmail = profile?.email || email || 'Campus account';
+  const name = displayNameFor(profile, displayEmail);
   const verified = profile?.is_verified === true;
+  const defaultDorm =
+    nodes.find((node) => node.id === profile?.default_dorm_id)?.name ?? 'Not set';
   const failedHealthCount = healthReport
     ? Object.values(healthReport.checks).filter((check) => !check.ok).length
     : 0;
@@ -299,349 +413,325 @@ export default function ProfileScreen() {
           title: 'Account',
           headerShown: true,
           headerShadowVisible: false,
-          headerStyle: { backgroundColor: colors.background },
+          headerBackTitle: 'Back',
+          headerStyle: { backgroundColor: '#F8F9FA' },
           headerTintColor: colors.text,
           headerTitleStyle: { fontWeight: '700' },
         }}
       />
       {loading ? (
-        <View style={[styles.centered, { backgroundColor: colors.background }]}>
+        <View style={[styles.centered, { backgroundColor: '#F8F9FA' }]}>
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loadingLabel, { color: colors.muted }]}>Loading account…</Text>
         </View>
       ) : (
         <ScrollView
-          style={[styles.screen, { backgroundColor: colors.background }]}
-          contentContainerStyle={[
-            styles.content,
-            { paddingBottom: insets.bottom + 28 },
-          ]}
+          style={styles.screen}
+          contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-            <View style={styles.identityRow}>
-              <View style={[styles.avatar, { backgroundColor: colors.accentSoft }]}>
-                <Text style={[styles.avatarText, { color: colors.accentText }]}>
-                  {initialsFor(displayEmail, profile?.full_name)}
-                </Text>
-              </View>
-              <View style={styles.identityCopy}>
-                <Text style={[styles.email, { color: colors.text }]} numberOfLines={1}>
-                  {displayEmail}
-                </Text>
-                <View
+          <View style={[styles.headerCard, { borderColor: colors.border }]}>
+            <View style={[styles.avatar, { backgroundColor: colors.accent }]}>
+              <Text style={styles.avatarText}>{initialsFor(displayEmail, profile?.full_name)}</Text>
+            </View>
+            <View style={styles.headerCopy}>
+              <Text style={[styles.displayName, { color: colors.text }]} numberOfLines={1}>
+                {name}
+              </Text>
+              <Text style={styles.subtitle} numberOfLines={1}>
+                {displayEmail}
+              </Text>
+              <View
+                style={[
+                  styles.badge,
+                  { backgroundColor: verified ? colors.successSoft : colors.accentSoft },
+                ]}
+              >
+                <Ionicons
+                  name={verified ? 'checkmark-circle' : 'shield-outline'}
+                  size={13}
+                  color={verified ? colors.success : colors.accentText}
+                />
+                <Text
                   style={[
-                    styles.badge,
-                    { backgroundColor: verified ? colors.successSoft : colors.warningSoft },
+                    styles.badgeText,
+                    { color: verified ? colors.success : colors.accentText },
                   ]}
                 >
-                  <Ionicons
-                    name={verified ? 'shield-checkmark' : 'shield-outline'}
-                    size={13}
-                    color={verified ? colors.success : colors.warning}
-                  />
-                  <Text style={[styles.badgeText, { color: verified ? colors.success : colors.warning }]}>
-                    {verified ? 'Purdue Student Verified' : 'Verification pending'}
+                  {verified ? 'Verified Courier' : 'Verification pending'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Account & Identity</Text>
+          <SettingsGroup colors={colors}>
+            <SettingsRow
+              colors={colors}
+              title="Personal Info"
+              icon="person-outline"
+              expanded={personalOpen}
+              onPress={() => setPersonalOpen((open) => !open)}
+              showDivider
+            />
+            {personalOpen ? (
+              <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
+                <Text style={[styles.expandLabel, { color: colors.muted }]}>Name</Text>
+                <TouchableOpacity
+                  onPress={handleEditName}
+                  disabled={savingName}
+                  activeOpacity={0.7}
+                  style={styles.nameRow}
+                >
+                  <Text style={[styles.expandValue, { color: colors.text, marginBottom: 0, flex: 1 }]}>
+                    {profile?.full_name?.trim() || name}
                   </Text>
-                </View>
+                  <Text style={[styles.editHint, { color: colors.accent }]}>Edit</Text>
+                </TouchableOpacity>
+                <Text style={[styles.expandLabel, { color: colors.muted }]}>Campus email</Text>
+                <Text style={[styles.expandValue, { color: colors.text }]}>
+                  {profile?.campus_email?.trim() || 'Not verified yet'}
+                </Text>
                 {!verified ? (
                   <TouchableOpacity
                     onPress={() => setVerificationVisible(true)}
-                    activeOpacity={0.8}
-                    style={styles.verifyLink}
+                    activeOpacity={0.7}
+                    style={styles.inlineLink}
                   >
-                    <Text style={[styles.verifyLinkText, { color: colors.accent }]}>
+                    <Text style={[styles.inlineLinkText, { color: colors.accent }]}>
                       Verify campus ID
                     </Text>
                   </TouchableOpacity>
-                ) : profile?.campus_email ? (
-                  <Text style={[styles.campusEmail, { color: colors.muted }]} numberOfLines={1}>
-                    {profile.campus_email}
-                  </Text>
                 ) : null}
               </View>
-            </View>
-          </View>
-
-          <View style={styles.earningsSection}>
-            <EarningsSummary
+            ) : null}
+            <SettingsRow
               colors={colors}
-              elevation={elevation}
-              totalEarnedCents={totalEarnedCents}
-              deliveryFeesCents={deliveryFeesCents}
-              tipsEarnedCents={tipsEarnedCents}
-              deliveryCount={deliveryCount}
+              title="Default Dropoff Dorm"
+              icon="home-outline"
+              value={defaultDorm}
+              expanded={dormOpen}
+              onPress={() => setDormOpen((open) => !open)}
+              showDivider={false}
             />
-            {completedDeliveries.length === 0 ? (
-              <EarningsEmptyState colors={colors} />
-            ) : (
-              completedDeliveries.map((delivery) => (
-                <EarningsHistoryRow
-                  key={delivery.id}
-                  delivery={delivery}
+            {dormOpen ? (
+              <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
+                {nodes.length === 0 ? (
+                  <Text style={[styles.expandValue, { color: colors.muted }]}>
+                    No campus locations available right now.
+                  </Text>
+                ) : (
+                  nodes.map((node, index) => {
+                    const selected = profile?.default_dorm_id === node.id;
+                    return (
+                      <TouchableOpacity
+                        key={node.id}
+                        onPress={() => handleSelectDorm(node.id)}
+                        disabled={savingDorm}
+                        activeOpacity={0.7}
+                        style={[
+                          styles.dormRow,
+                          index < nodes.length - 1 && {
+                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomColor: colors.border,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.expandValue, { color: colors.text, marginBottom: 0 }]}>
+                          {node.name}
+                        </Text>
+                        <Ionicons
+                          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={20}
+                          color={selected ? colors.accent : colors.hint}
+                        />
+                      </TouchableOpacity>
+                    );
+                  })
+                )}
+              </View>
+            ) : null}
+          </SettingsGroup>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Courier & Deliveries</Text>
+          <SettingsGroup colors={colors}>
+            <SettingsRow
+              colors={colors}
+              title="Payouts & Earnings"
+              icon="wallet-outline"
+              value={formatCents(totalEarnedCents)}
+              expanded={earningsOpen}
+              onPress={() => setEarningsOpen((open) => !open)}
+            />
+            {earningsOpen ? (
+              <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
+                <EarningsSummary
                   colors={colors}
-                  elevation={elevation}
+                  totalEarnedCents={totalEarnedCents}
+                  deliveryFeesCents={deliveryFeesCents}
+                  tipsEarnedCents={tipsEarnedCents}
+                  deliveryCount={deliveryCount}
                 />
-              ))
-            )}
-          </View>
-
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>Default dorm</Text>
-          <Text style={[styles.sectionHint, { color: colors.muted }]}>
-            Saved as your primary dropoff so new orders start here.
-          </Text>
-          <View style={styles.list}>
-            {nodes.length === 0 ? (
-              <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                <Text style={[styles.emptyText, { color: colors.muted }]}>
-                  No campus locations available right now.
-                </Text>
+                {completedDeliveries.length === 0 ? (
+                  <EarningsEmptyState colors={colors} />
+                ) : null}
               </View>
-            ) : (
-              nodes.map((node) => {
-                const selected = profile?.default_dorm_id === node.id;
-                return (
-                  <TouchableOpacity
-                    key={node.id}
-                    onPress={() => handleSelectDorm(node.id)}
-                    disabled={savingDorm}
-                    activeOpacity={0.85}
-                    style={[
-                      styles.selectRow,
-                      {
-                        backgroundColor: selected ? colors.accentSoft : colors.card,
-                        borderColor: selected ? colors.accent : colors.border,
-                      },
-                      elevation,
-                    ]}
-                  >
-                    <View style={[styles.iconChip, { backgroundColor: selected ? colors.card : colors.inputBg }]}>
-                      <Ionicons name="home-outline" size={18} color={selected ? colors.accent : colors.muted} />
-                    </View>
-                    <Text style={[styles.selectTitle, { color: colors.text }]}>{node.name}</Text>
-                    <Ionicons
-                      name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                      size={20}
-                      color={selected ? colors.accent : colors.hint}
-                    />
-                  </TouchableOpacity>
-                );
-              })
-            )}
-          </View>
+            ) : null}
+            <SettingsRow
+              colors={colors}
+              title="Courier Verification"
+              icon="shield-checkmark-outline"
+              value={verified ? 'Verified' : 'Pending'}
+              onPress={() => {
+                if (!verified) setVerificationVisible(true);
+              }}
+              showChevron={!verified}
+              showDivider={false}
+              right={
+                verified ? (
+                  <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                ) : undefined
+              }
+            />
+          </SettingsGroup>
 
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>App preferences</Text>
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-            <Text style={[styles.prefLabel, { color: colors.muted }]}>Appearance</Text>
-            <View style={styles.segment}>
-              {APPEARANCE_OPTIONS.map((option) => {
-                const selected = appearance === option.key;
-                return (
-                  <TouchableOpacity
-                    key={option.key}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      setAppearance(option.key);
-                    }}
-                    activeOpacity={0.85}
-                    style={[
-                      styles.segmentItem,
-                      {
-                        backgroundColor: selected ? colors.selectedBg : colors.inputBg,
-                        borderColor: selected ? colors.selectedBg : colors.border,
-                      },
-                    ]}
-                  >
-                    <Text style={[styles.segmentText, { color: selected ? colors.selectedText : colors.text }]}>
-                      {option.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Preferences & Support</Text>
+          <SettingsGroup colors={colors}>
+            <SettingsToggleRow
+              colors={colors}
+              title="Notifications & Alerts"
+              icon="notifications-outline"
+              value={pushNotificationsEnabled}
+              onValueChange={handleNotificationsChange}
+            />
+            <SettingsRow
+              colors={colors}
+              title="Order History"
+              icon="receipt-outline"
+              onPress={() => setHistoryVisible(true)}
+            />
+            <SettingsRow
+              colors={colors}
+              title="Campus Safety & Emergency"
+              icon="shield-outline"
+              onPress={handleSafetyPress}
+            />
+            <SettingsRow
+              colors={colors}
+              title="Help & Support"
+              icon="help-circle-outline"
+              onPress={handleSupportPress}
+              showDivider={false}
+            />
+          </SettingsGroup>
 
-            <View style={[styles.prefRow, { borderTopColor: colors.border }]}>
-              <View style={styles.prefCopy}>
-                <Text style={[styles.prefTitle, { color: colors.text }]}>Push notifications</Text>
-                <Text style={[styles.sectionHint, { color: colors.muted, marginBottom: 0 }]}>
-                  Match alerts and delivery updates.
-                </Text>
-              </View>
-              <Switch
-                value={pushNotificationsEnabled}
-                onValueChange={(value) => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  setPushNotificationsEnabled(value);
-                }}
-                trackColor={{ false: colors.track, true: colors.accent }}
-                thumbColor={colors.card}
-              />
-            </View>
-          </View>
+          <SettingsGroup colors={colors}>
+            <SettingsRow
+              colors={colors}
+              title={signingOut ? 'Signing out…' : 'Sign Out'}
+              icon="log-out-outline"
+              destructive
+              showChevron={false}
+              showDivider={false}
+              disabled={signingOut}
+              onPress={handleSignOut}
+            />
+          </SettingsGroup>
 
           {__DEV__ ? (
             <>
-              <Text style={[styles.sectionLabel, { color: colors.text }]}>Developer Sandbox</Text>
-              <Text style={[styles.sectionHint, { color: colors.muted }]}>
-                Local-only helpers for seeding Purdue demo data, auditing runtime services, and clearing this account’s test sessions.
-              </Text>
-              <TouchableOpacity
-                onPress={handleSeedDemo}
-                disabled={seeding || checkingHealth}
-                activeOpacity={0.85}
-                style={[
-                  styles.devButton,
-                  { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-                  (seeding || checkingHealth) && styles.disabled,
-                ]}
-              >
-                {seeding ? (
-                  <ActivityIndicator color={colors.accent} />
-                ) : (
-                  <>
-                    <Ionicons name="flask-outline" size={18} color={colors.accent} />
-                    <Text style={[styles.devButtonText, { color: colors.accent }]}>
-                      Seed Demo Scenario
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleHealthCheck}
-                disabled={checkingHealth || seeding}
-                activeOpacity={0.85}
-                style={[
-                  styles.devButton,
-                  styles.devButtonSpaced,
-                  { backgroundColor: colors.infoSoft, borderColor: colors.info },
-                  (checkingHealth || seeding) && styles.disabled,
-                ]}
-              >
-                {checkingHealth ? (
-                  <ActivityIndicator color={colors.info} />
-                ) : (
-                  <>
-                    <Ionicons name="pulse-outline" size={18} color={colors.info} />
-                    <Text style={[styles.devButtonText, { color: colors.info }]}>
-                      Run Pre-Flight Health Check
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-              {healthReport ? (
-                <View
-                  style={[
-                    styles.healthCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                    elevation,
-                  ]}
-                >
-                  <TouchableOpacity
-                    onPress={() => setHealthExpanded((open) => !open)}
-                    activeOpacity={0.8}
-                    style={styles.healthHeader}
-                  >
-                    <View
-                      style={[
-                        styles.healthBanner,
-                        {
-                          backgroundColor: healthReport.passed
-                            ? colors.successSoft
-                            : colors.errorSoft,
-                        },
-                      ]}
+              <Text style={[styles.sectionLabel, { color: colors.muted }]}>Developer</Text>
+              <SettingsGroup colors={colors}>
+                <SettingsRow
+                  colors={colors}
+                  title="Developer Sandbox"
+                  icon="flask-outline"
+                  expanded={devOpen}
+                  onPress={() => setDevOpen((open) => !open)}
+                  showDivider={false}
+                />
+                {devOpen ? (
+                  <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
+                    <TouchableOpacity
+                      onPress={handleSeedDemo}
+                      disabled={seeding || checkingHealth}
+                      activeOpacity={0.7}
+                      style={styles.devAction}
                     >
-                      <Ionicons
-                        name={healthReport.passed ? 'checkmark-circle' : 'alert-circle'}
-                        size={16}
-                        color={healthReport.passed ? colors.success : colors.error}
-                      />
-                      <Text
-                        style={[
-                          styles.healthBannerText,
-                          { color: healthReport.passed ? colors.success : colors.error },
-                        ]}
+                      {seeding ? (
+                        <ActivityIndicator color={colors.accent} />
+                      ) : (
+                        <Text style={[styles.inlineLinkText, { color: colors.accent }]}>
+                          Seed Demo Scenario
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={handleHealthCheck}
+                      disabled={checkingHealth || seeding}
+                      activeOpacity={0.7}
+                      style={styles.devAction}
+                    >
+                      {checkingHealth ? (
+                        <ActivityIndicator color={colors.info} />
+                      ) : (
+                        <Text style={[styles.inlineLinkText, { color: colors.info }]}>
+                          Run Pre-Flight Health Check
+                        </Text>
+                      )}
+                    </TouchableOpacity>
+                    {healthReport ? (
+                      <TouchableOpacity
+                        onPress={() => setHealthExpanded((open) => !open)}
+                        activeOpacity={0.7}
+                        style={styles.devAction}
                       >
-                        {healthReport.passed
-                          ? 'All services passed'
-                          : `${failedHealthCount} check${failedHealthCount === 1 ? '' : 's'} failed`}
+                        <Text
+                          style={[
+                            styles.inlineLinkText,
+                            { color: healthReport.passed ? colors.success : colors.error },
+                          ]}
+                        >
+                          {healthReport.passed
+                            ? 'All services passed'
+                            : `${failedHealthCount} check${failedHealthCount === 1 ? '' : 's'} failed`}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                    {healthReport && healthExpanded
+                      ? HEALTH_CHECK_ORDER.map(({ key, label }) => {
+                          const check = healthReport.checks[key];
+                          if (!check) return null;
+                          return (
+                            <Text
+                              key={key}
+                              style={[styles.expandValue, { color: colors.muted, marginBottom: 6 }]}
+                            >
+                              {label}: {check.message}
+                            </Text>
+                          );
+                        })
+                      : null}
+                    <TouchableOpacity
+                      onPress={handleResetDevData}
+                      disabled={seeding || checkingHealth}
+                      activeOpacity={0.7}
+                      style={styles.devAction}
+                    >
+                      <Text style={[styles.inlineLinkText, { color: '#EF4444' }]}>
+                        Clear Test Sessions
                       </Text>
-                    </View>
-                    <Ionicons
-                      name={healthExpanded ? 'chevron-up' : 'chevron-down'}
-                      size={18}
-                      color={colors.muted}
-                    />
-                  </TouchableOpacity>
-                  {healthExpanded
-                    ? HEALTH_CHECK_ORDER.map(({ key, label }) => {
-                        const check = healthReport.checks[key];
-                        if (!check) return null;
-                        return (
-                          <View key={key} style={[styles.healthRow, { borderTopColor: colors.border }]}>
-                            <View
-                              style={[
-                                styles.healthDot,
-                                { backgroundColor: check.ok ? colors.success : colors.error },
-                              ]}
-                            />
-                            <View style={styles.healthCopy}>
-                              <Text style={[styles.healthLabel, { color: colors.text }]}>{label}</Text>
-                              <Text style={[styles.healthMessage, { color: colors.muted }]}>
-                                {check.message}
-                              </Text>
-                            </View>
-                            <Ionicons
-                              name={check.ok ? 'checkmark-circle' : 'close-circle'}
-                              size={18}
-                              color={check.ok ? colors.success : colors.error}
-                            />
-                          </View>
-                        );
-                      })
-                    : null}
-                </View>
-              ) : null}
-              <TouchableOpacity
-                onPress={handleResetDevData}
-                disabled={seeding || checkingHealth}
-                activeOpacity={0.85}
-                style={[
-                  styles.devButton,
-                  styles.devButtonSpaced,
-                  styles.sandboxTail,
-                  { backgroundColor: colors.inputBg, borderColor: colors.border },
-                  (seeding || checkingHealth) && styles.disabled,
-                ]}
-              >
-                <Ionicons name="trash-outline" size={18} color={colors.text} />
-                <Text style={[styles.devButtonText, { color: colors.text }]}>Clear Test Sessions</Text>
-              </TouchableOpacity>
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+              </SettingsGroup>
             </>
           ) : null}
 
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>Account</Text>
-          <TouchableOpacity
-            onPress={handleSignOut}
-            disabled={signingOut}
-            activeOpacity={0.85}
-            style={[
-              styles.signOutButton,
-              { backgroundColor: colors.errorSoft, borderColor: colors.error },
-              signingOut && styles.disabled,
-            ]}
-          >
-            {signingOut ? (
-              <ActivityIndicator color={colors.error} />
-            ) : (
-              <>
-                <Ionicons name="log-out-outline" size={18} color={colors.error} />
-                <Text style={[styles.signOutText, { color: colors.error }]}>Sign out</Text>
-              </>
-            )}
-          </TouchableOpacity>
+          <Text style={styles.version}>Hopper v1.0.0 (Purdue Campus)</Text>
         </ScrollView>
       )}
+
       <VerificationModal
         visible={verificationVisible}
         initialEmail={profile?.campus_email || profile?.email || email}
@@ -651,6 +741,60 @@ export default function ProfileScreen() {
           setVerificationVisible(false);
         }}
       />
+      <OrderHistoryModal visible={historyVisible} onClose={() => setHistoryVisible(false)} />
+
+      <Modal
+        visible={nameEditVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setNameEditVisible(false)}
+      >
+        <Pressable style={styles.nameModalOverlay} onPress={() => setNameEditVisible(false)}>
+          <Pressable
+            style={[styles.nameModalCard, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}
+            onPress={(event) => event.stopPropagation()}
+          >
+            <Text style={[styles.nameModalTitle, { color: colors.text }]}>Edit name</Text>
+            <Text style={[styles.nameModalHint, { color: colors.muted }]}>
+              This is how other students see you on Hopper.
+            </Text>
+            <TextInput
+              value={nameDraft}
+              onChangeText={setNameDraft}
+              autoFocus
+              editable={!savingName}
+              placeholder="Full name"
+              placeholderTextColor={colors.hint}
+              style={[
+                styles.nameInput,
+                { color: colors.text, borderColor: colors.border, backgroundColor: colors.inputBg },
+              ]}
+              returnKeyType="done"
+              onSubmitEditing={() => void persistFullName(nameDraft)}
+            />
+            <View style={styles.nameModalActions}>
+              <TouchableOpacity
+                onPress={() => setNameEditVisible(false)}
+                disabled={savingName}
+                style={styles.nameModalBtn}
+              >
+                <Text style={{ color: colors.muted, fontWeight: '600', fontSize: 16 }}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => void persistFullName(nameDraft)}
+                disabled={savingName}
+                style={styles.nameModalBtn}
+              >
+                {savingName ? (
+                  <ActivityIndicator color={colors.accent} />
+                ) : (
+                  <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 16 }}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </>
   );
 }
@@ -658,6 +802,7 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+    backgroundColor: '#F8F9FA',
   },
   content: {
     paddingHorizontal: 20,
@@ -672,16 +817,15 @@ const styles = StyleSheet.create({
   loadingLabel: {
     fontSize: 14,
   },
-  card: {
-    padding: 18,
+  headerCard: {
+    backgroundColor: '#FFFFFF',
     borderRadius: 16,
     borderWidth: 1,
-    marginBottom: 20,
-  },
-  identityRow: {
+    padding: 18,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
+    marginBottom: 22,
   },
   avatar: {
     width: 64,
@@ -691,212 +835,134 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   avatarText: {
-    fontSize: 20,
+    fontSize: 22,
     fontWeight: '700',
+    color: '#FFFFFF',
     letterSpacing: 0.4,
   },
-  identityCopy: {
+  headerCopy: {
     flex: 1,
-    gap: 8,
   },
-  email: {
-    fontSize: 17,
+  displayName: {
+    fontSize: 20,
     fontWeight: '700',
     letterSpacing: -0.3,
+  },
+  subtitle: {
+    fontSize: 14,
+    color: '#6B7280',
+    marginTop: 3,
   },
   badge: {
     alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    marginTop: 8,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
   },
   badgeText: {
     fontSize: 12,
-    fontWeight: '700',
-  },
-  verifyLink: {
-    alignSelf: 'flex-start',
-  },
-  verifyLinkText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  campusEmail: {
-    fontSize: 13,
-  },
-  earningsSection: {
-    marginBottom: 24,
+    fontWeight: '600',
   },
   sectionLabel: {
-    fontSize: 16,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-    marginBottom: 6,
-  },
-  sectionHint: {
     fontSize: 13,
-    lineHeight: 18,
-    marginBottom: 12,
-  },
-  list: {
-    gap: 10,
-    marginBottom: 24,
-  },
-  selectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  iconChip: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  selectTitle: {
-    flex: 1,
-    fontSize: 16,
     fontWeight: '600',
-    letterSpacing: -0.2,
-  },
-  emptyCard: {
-    padding: 16,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  emptyText: {
-    fontSize: 14,
-  },
-  prefLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    letterSpacing: 0.8,
+    letterSpacing: 0.2,
     textTransform: 'uppercase',
-    marginBottom: 10,
+    marginBottom: 8,
+    marginLeft: 4,
   },
-  segment: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  segmentItem: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  segmentText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  prefRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 16,
-    paddingTop: 16,
+  expandBlock: {
     borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#FFFFFF',
   },
-  prefCopy: {
-    flex: 1,
-  },
-  prefTitle: {
-    fontSize: 16,
+  expandLabel: {
+    fontSize: 12,
     fontWeight: '600',
+    marginBottom: 2,
+    marginTop: 8,
+  },
+  expandValue: {
+    fontSize: 15,
     marginBottom: 4,
   },
-  devButton: {
+  nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    minHeight: 50,
-    borderRadius: 16,
-    borderWidth: 1,
+    gap: 12,
+    minHeight: 36,
   },
-  devButtonSpaced: {
+  editHint: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  inlineLink: {
     marginTop: 10,
+    marginBottom: 4,
   },
-  healthCard: {
-    marginTop: 10,
-    padding: 14,
-    borderRadius: 16,
-    borderWidth: 1,
+  inlineLinkText: {
+    fontSize: 15,
+    fontWeight: '600',
   },
-  healthHeader: {
+  dormRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  healthBanner: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
+    justifyContent: 'space-between',
+    minHeight: 44,
     paddingVertical: 8,
-    borderRadius: 12,
   },
-  healthBannerText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  healthRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 10,
-    marginTop: 12,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  healthDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 999,
-    marginTop: 5,
-  },
-  healthCopy: {
-    flex: 1,
-    gap: 3,
-  },
-  healthLabel: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  healthMessage: {
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  sandboxTail: {
-    marginBottom: 24,
-  },
-  devButtonText: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  signOutButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  devAction: {
+    minHeight: 40,
     justifyContent: 'center',
-    gap: 8,
-    minHeight: 52,
+    marginBottom: 4,
+  },
+  version: {
+    textAlign: 'center',
+    fontSize: 13,
+    color: '#9CA3AF',
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  nameModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.45)',
+    justifyContent: 'center',
+    paddingHorizontal: 24,
+  },
+  nameModalCard: {
     borderRadius: 16,
     borderWidth: 1,
+    padding: 20,
   },
-  signOutText: {
-    fontSize: 16,
+  nameModalTitle: {
+    fontSize: 18,
     fontWeight: '700',
+    marginBottom: 6,
   },
-  disabled: {
-    opacity: 0.5,
+  nameModalHint: {
+    fontSize: 14,
+    marginBottom: 14,
+  },
+  nameInput: {
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    fontSize: 16,
+    marginBottom: 16,
+  },
+  nameModalActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 20,
+  },
+  nameModalBtn: {
+    minHeight: 36,
+    justifyContent: 'center',
   },
 });

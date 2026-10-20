@@ -3,7 +3,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
-import { Platform, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme() ?? 'light';
@@ -28,16 +28,6 @@ export default function TabLayout() {
           {
             backgroundColor: colors.tabBar,
             borderColor: colors.border,
-            ...Platform.select({
-              ios: {
-                shadowColor: colors.shadow,
-                shadowOpacity: colorScheme === 'dark' ? 0.45 : 0.12,
-                shadowRadius: 24,
-                shadowOffset: { width: 0, height: 10 },
-              },
-              android: { elevation: 16 },
-              default: {},
-            }),
           },
         ],
       }}
@@ -76,7 +66,6 @@ const styles = StyleSheet.create({
     bottom: 18,
     height: 72,
     borderRadius: 24,
-    borderTopWidth: 0,
     borderWidth: StyleSheet.hairlineWidth,
     paddingTop: 8,
     paddingBottom: 8,

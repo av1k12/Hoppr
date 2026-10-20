@@ -10,7 +10,9 @@ export type MapViewContainerProps = {
   pickupTitle: string;
   dropoffTitle: string;
   colors: ThemeColors;
-  isDark: boolean;
+  isDark?: boolean;
+  variant?: 'card' | 'fullscreen';
+  bottomPadding?: number;
 };
 
 function samePoint(a: LatLngPoint | null, b: LatLngPoint | null) {
@@ -27,7 +29,9 @@ function mapPropsEqual(prev: MapViewContainerProps, next: MapViewContainerProps)
     prev.pickupTitle === next.pickupTitle &&
     prev.dropoffTitle === next.dropoffTitle &&
     prev.isDark === next.isDark &&
-    prev.colors === next.colors
+    prev.colors === next.colors &&
+    prev.variant === next.variant &&
+    prev.bottomPadding === next.bottomPadding
   );
 }
 

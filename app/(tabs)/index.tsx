@@ -1,5 +1,4 @@
-import { WalkerActiveOrderCard } from '@/components/ActiveOrderCard';
-import CachedImage from '@/components/CachedImage';
+import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
@@ -27,12 +26,10 @@ import {
   ActivityIndicator,
   Alert,
   Modal,
-  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -128,19 +125,6 @@ function isMissingBucketError(error: { message?: string } | null) {
 
 const PICKUP_PHOTO_BUCKETS = ['deliveries', 'receipts', 'dropoff-photos'] as const;
 
-function cardElevation(colors: ThemeColors, isDark: boolean) {
-  return Platform.select({
-    ios: {
-      shadowColor: colors.shadow,
-      shadowOpacity: isDark ? 0.35 : 0.07,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 8 },
-    },
-    android: { elevation: 3 },
-    default: {},
-  });
-}
-
 function StatusBadge({
   label,
   tone,
@@ -166,10 +150,7 @@ function StatusBadge({
 export default function WalkerScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
-  const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
-  const elevation = cardElevation(colors, isDark);
-
   const [nodes, setNodes] = useState<CampusNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
@@ -1111,7 +1092,6 @@ export default function WalkerScreen() {
   const canCompleteDelivery = pickupInput.length === 4 && !updatingOrder && isConnected;
   const isMatched = activeDelivery?.order.status === 'matched';
   const isOnTheWay = activeDelivery?.order.status === 'picked_up' && !arrivedAtDorm;
-  const isArrived = activeDelivery?.order.status === 'picked_up' && arrivedAtDorm;
   const contentStyle = [
     styles.content,
     { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 110 },
@@ -1134,7 +1114,7 @@ export default function WalkerScreen() {
       onRequestClose={handleDeclineOffer}
     >
       <View style={styles.modalOverlay}>
-        <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+        <View style={[styles.modalCard, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
           <StatusBadge label="Incoming drop" tone="info" colors={colors} />
           <Text style={[styles.modalTitle, { color: colors.text }]}>
             Campus order on your route
@@ -1203,251 +1183,37 @@ export default function WalkerScreen() {
   }
 
   if (activeDelivery) {
+    const phase = isMatched ? 'matched' : isOnTheWay ? 'on_the_way' : 'arrived';
     return (
       <>
-        <ScrollView
-          style={[styles.screen, { backgroundColor: colors.background }]}
-          contentContainerStyle={contentStyle}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          alwaysBounceVertical
-          refreshControl={refreshControl}
-        >
-          <Text style={[styles.eyebrow, { color: colors.accent }]}>LIVE ROUTE</Text>
-          <Text style={[styles.title, { color: colors.text }]}>Active delivery</Text>
-          <Text style={[styles.subtitle, { color: colors.muted }]}>
-            {deliverySubtitle(activeDelivery.order.status, arrivedAtDorm)}
-          </Text>
-
-          {!isOnTheWay ? (
-            <WalkerActiveOrderCard
-              colors={colors}
-              elevation={elevation}
-              pickupLocation={activeDelivery.pickupLocation}
-              dropoffDestination={activeDelivery.dropoffDestination}
-              orderStatus={activeDelivery.order.status}
-              atDorm={arrivedAtDorm}
-              onOpenChat={openChat}
-              onOpenSafety={openSafety}
-            />
-          ) : null}
-          {isMatched ? (
-            <TouchableOpacity
-              onPress={handleReleaseOrder}
-              disabled={updatingOrder}
-              activeOpacity={0.8}
-              style={styles.cancelTextButton}
-            >
-              <Text style={[styles.cancelText, { color: colors.muted }]}>
-                Can’t pick this up? Release order
-              </Text>
-            </TouchableOpacity>
-          ) : null}
-
-          {isMatched ? (
-            <View
-              style={[
-                styles.card,
-                { backgroundColor: colors.accentSoft, borderColor: colors.accent },
-                elevation,
-              ]}
-            >
-              <Text style={[styles.metaLabel, { color: colors.accent, marginTop: 0 }]}>
-                Restaurant bag
-              </Text>
-              <Text style={[styles.pickupNameHero, { color: colors.text }]}>
-                Pick up for: {orderPickupName(activeDelivery.order)}
-              </Text>
-              <Text style={[styles.hint, { color: colors.muted }]}>
-                Photograph the order so the receipt is clearly visible, then confirm pickup.
-              </Text>
-              {pickupPhotoUri ? (
-                <CachedImage uri={pickupPhotoUri} style={styles.photoPreview} highPriority />
-              ) : (
-                <View
-                  style={[
-                    styles.photoPlaceholder,
-                    { borderColor: colors.border, backgroundColor: colors.inputBg },
-                  ]}
-                >
-                  <Ionicons name="camera-outline" size={28} color={colors.hint} />
-                  <Text style={[styles.emptyText, { color: colors.muted }]}>No order photo yet</Text>
-                </View>
-              )}
-              <TouchableOpacity
-                onPress={captureOrderPhoto}
-                disabled={updatingOrder}
-                activeOpacity={0.85}
-                style={[
-                  styles.secondaryButton,
-                  styles.fullWidthButton,
-                  styles.cardButton,
-                  { borderColor: colors.border, backgroundColor: colors.inputBg },
-                  updatingOrder && styles.buttonDisabled,
-                ]}
-              >
-                <Ionicons name="camera-outline" size={16} color={colors.text} />
-                <Text style={[styles.secondaryButtonText, { color: colors.text }]}>
-                  Capture Order Photo
-                </Text>
-              </TouchableOpacity>
-              {photoError ? (
-                <Text style={[styles.errorText, { color: colors.error }]}>{photoError}</Text>
-              ) : null}
-              {pickupPhotoUri ? (
-                <TouchableOpacity
-                  onPress={handleConfirmPickup}
-                  disabled={!canConfirmPickup && isConnected}
-                  activeOpacity={0.85}
-                  style={[
-                    styles.button,
-                    styles.cardButton,
-                    { backgroundColor: colors.buttonBg },
-                    !canConfirmPickup && styles.buttonDisabled,
-                  ]}
-                >
-                  {updatingOrder ? (
-                    <View style={styles.buttonLoading}>
-                      <ActivityIndicator color={colors.buttonText} />
-                      <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                        Uploading photo…
-                      </Text>
-                    </View>
-                  ) : (
-                    <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                      Confirm Pickup
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              ) : null}
-            </View>
-          ) : null}
-
-          {isOnTheWay ? (
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-              <View style={styles.liveHeader}>
-                <StatusBadge
-                  label={`On the way to ${activeDelivery.dropoffDestination}`}
-                  tone="success"
-                  colors={colors}
-                />
-                <SafetyHeaderButton onPress={openSafety} />
-              </View>
-              <View style={styles.routeRow}>
-                <View style={[styles.iconChip, { backgroundColor: colors.infoSoft }]}>
-                  <Ionicons name="home-outline" size={18} color={colors.info} />
-                </View>
-                <View style={styles.routeCopy}>
-                  <Text style={[styles.metaLabel, { color: colors.muted }]}>Dropoff dorm</Text>
-                  <Text style={[styles.metaValue, { color: colors.text }]}>
-                    {activeDelivery.dropoffDestination}
-                  </Text>
-                </View>
-              </View>
-              <View style={styles.routeRow}>
-                <View style={[styles.iconChip, { backgroundColor: colors.accentSoft }]}>
-                  <Ionicons name="person-outline" size={18} color={colors.accent} />
-                </View>
-                <View style={styles.routeCopy}>
-                  <Text style={[styles.metaLabel, { color: colors.muted }]}>Pick up for</Text>
-                  <Text style={[styles.metaValue, { color: colors.text }]}>
-                    {orderPickupName(activeDelivery.order)}
-                  </Text>
-                </View>
-              </View>
-              <TouchableOpacity
-                onPress={openChat}
-                activeOpacity={0.85}
-                style={[
-                  styles.secondaryButton,
-                  styles.fullWidthButton,
-                  styles.cardButton,
-                  { borderColor: colors.border, backgroundColor: colors.inputBg },
-                ]}
-              >
-                <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.text} />
-                <Text style={[styles.secondaryButtonText, { color: colors.text }]}>
-                  Chat with Requester
-                </Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleArriveAtDorm}
-                disabled={updatingOrder || !isConnected}
-                activeOpacity={0.85}
-                style={[
-                  styles.button,
-                  styles.cardButton,
-                  { backgroundColor: colors.buttonBg },
-                  (updatingOrder || !isConnected) && styles.buttonDisabled,
-                ]}
-              >
-                {updatingOrder ? (
-                  <ActivityIndicator color={colors.buttonText} />
-                ) : (
-                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                    I’ve Arrived at Dorm
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          {isArrived ? (
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-              <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff verification</Text>
-              <Text style={[styles.hint, { color: colors.hint }]}>
-                Ask the requester for their 4-digit PIN. The physical handoff is complete once it matches.
-              </Text>
-              <Text style={[styles.metaLabel, { color: colors.muted }]}>Handoff PIN</Text>
-              <TextInput
-                value={pickupInput}
-                onChangeText={(value) => {
-                  setPickupInput(value.replace(/[^0-9]/g, '').slice(0, 4));
-                  if (codeError) setCodeError(null);
-                }}
-                keyboardType="number-pad"
-                maxLength={4}
-                placeholder="0000"
-                placeholderTextColor={colors.hint}
-                editable={!updatingOrder}
-                style={[
-                  styles.codeInput,
-                  {
-                    color: colors.text,
-                    backgroundColor: colors.inputBg,
-                    borderColor: codeError ? colors.error : colors.border,
-                  },
-                ]}
-              />
-              {codeError ? (
-                <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
-              ) : (
-                <Text style={[styles.hint, { color: colors.hint }]}>
-                  Enter the code from the requester at the door.
-                </Text>
-              )}
-              <TouchableOpacity
-                onPress={handleCompleteDelivery}
-                disabled={!canCompleteDelivery && isConnected}
-                activeOpacity={0.85}
-                style={[
-                  styles.button,
-                  styles.cardButton,
-                  { backgroundColor: colors.buttonBg },
-                  !canCompleteDelivery && styles.buttonDisabled,
-                ]}
-              >
-                {updatingOrder ? (
-                  <ActivityIndicator color={colors.buttonText} />
-                ) : (
-                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                    Complete delivery
-                  </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          ) : null}
-        </ScrollView>
+        <CourierDeliveryPanel
+          colors={colors}
+          phase={phase}
+          orderStatus={activeDelivery.order.status}
+          pickupLocation={activeDelivery.pickupLocation}
+          dropoffDestination={activeDelivery.dropoffDestination}
+          pickupName={orderPickupName(activeDelivery.order)}
+          statusCopy={deliverySubtitle(activeDelivery.order.status, arrivedAtDorm)}
+          pickupPhotoUri={pickupPhotoUri}
+          photoError={photoError}
+          pickupInput={pickupInput}
+          codeError={codeError}
+          updatingOrder={updatingOrder}
+          canConfirmPickup={canConfirmPickup}
+          canCompleteDelivery={canCompleteDelivery}
+          isConnected={isConnected}
+          onOpenChat={openChat}
+          onOpenSafety={openSafety}
+          onReleaseOrder={handleReleaseOrder}
+          onCapturePhoto={captureOrderPhoto}
+          onConfirmPickup={handleConfirmPickup}
+          onArriveAtDorm={handleArriveAtDorm}
+          onCompleteDelivery={handleCompleteDelivery}
+          onChangePickupInput={(value) => {
+            setPickupInput(value.replace(/[^0-9]/g, '').slice(0, 4));
+            if (codeError) setCodeError(null);
+          }}
+        />
         {incomingOfferModal}
         <OrderChatModal
           orderId={activeDelivery.order.id}
@@ -1473,14 +1239,13 @@ export default function WalkerScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        <Text style={[styles.eyebrow, { color: colors.accent }]}>COURIER</Text>
-        <Text style={[styles.title, { color: colors.text }]}>Start a walk</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Start a Hop</Text>
         <Text style={[styles.subtitle, { color: colors.muted }]}>
           Share where you’re headed. Pending drops to that dorm will appear for you to accept or decline.
         </Text>
 
         {isVerified && liveWalk && !activeDelivery ? (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.liveHeader}>
               <StatusBadge label="Live · unmatched" tone="info" colors={colors} />
               <View style={styles.liveActions}>
@@ -1519,7 +1284,7 @@ export default function WalkerScreen() {
         ) : null}
 
         {!isVerified ? (
-          <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={[styles.iconChip, { backgroundColor: colors.warningSoft }]}>
               <Ionicons name="shield-checkmark-outline" size={18} color={colors.warning} />
             </View>
@@ -1567,29 +1332,49 @@ export default function WalkerScreen() {
                       style={[
                         styles.selectRow,
                         {
-                          backgroundColor: isSelected ? colors.accentSoft : colors.card,
-                          borderColor: isSelected ? colors.accent : colors.border,
+                          backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
+                          borderColor: isSelected ? colors.selectedBg : colors.border,
                         },
-                        elevation,
                       ]}
                     >
-                      <View style={[styles.iconChip, { backgroundColor: isSelected ? colors.card : colors.inputBg }]}>
+                      <View
+                        style={[
+                          styles.iconChip,
+                          {
+                            backgroundColor: isSelected
+                              ? 'rgba(255,255,255,0.22)'
+                              : colors.inputBg,
+                          },
+                        ]}
+                      >
                         <Ionicons
                           name="home-outline"
                           size={18}
-                          color={isSelected ? colors.accent : colors.muted}
+                          color={isSelected ? colors.selectedText : colors.muted}
                         />
                       </View>
                       <View style={styles.selectCopy}>
-                        <Text style={[styles.selectTitle, { color: colors.text }]}>{node.name}</Text>
-                        <Text style={[styles.selectSubtitle, { color: colors.muted }]}>
+                        <Text
+                          style={[
+                            styles.selectTitle,
+                            { color: isSelected ? colors.selectedText : colors.text },
+                          ]}
+                        >
+                          {node.name}
+                        </Text>
+                        <Text
+                          style={[
+                            styles.selectSubtitle,
+                            { color: isSelected ? colors.selectedText : colors.muted },
+                          ]}
+                        >
                           Campus dropoff node
                         </Text>
                       </View>
                       <Ionicons
                         name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                         size={20}
-                        color={isSelected ? colors.accent : colors.hint}
+                        color={isSelected ? colors.selectedText : colors.hint}
                       />
                     </TouchableOpacity>
                   );
@@ -1597,7 +1382,7 @@ export default function WalkerScreen() {
               )}
             </View>
 
-            <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+            <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
               <View style={styles.sliderHeader}>
                 <View>
                   <Text style={[styles.sectionLabel, { color: colors.text }]}>Detour tolerance</Text>
@@ -1605,8 +1390,8 @@ export default function WalkerScreen() {
                     About {Math.round(detourMeters / 80)} min extra walk
                   </Text>
                 </View>
-                <View style={[styles.metricPill, { backgroundColor: colors.accentSoft }]}>
-                  <Text style={[styles.metricPillText, { color: colors.accentText }]}>
+                <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
+                  <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
                     {Math.round(detourMeters)} m
                   </Text>
                 </View>
@@ -1725,9 +1510,10 @@ const styles = StyleSheet.create({
     letterSpacing: -0.2,
   },
   sectionLabel: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
+    color: '#111827',
     marginBottom: 12,
   },
   sectionSpaced: {
@@ -1790,6 +1576,7 @@ const styles = StyleSheet.create({
   },
   hint: {
     fontSize: 13,
+    color: '#6B7280',
     marginTop: 4,
   },
   button: {
@@ -1798,7 +1585,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 54,
+    height: 56,
   },
   cardButton: {
     marginTop: 16,
@@ -1814,7 +1601,7 @@ const styles = StyleSheet.create({
     opacity: 0.42,
   },
   buttonText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.2,
   },

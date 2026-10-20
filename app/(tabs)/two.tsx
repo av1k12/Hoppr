@@ -1,5 +1,6 @@
-import { ActiveOrderCard } from '@/components/ActiveOrderCard';
 import CachedImage from '@/components/CachedImage';
+import MapViewContainer from '@/components/MapViewContainer';
+import OrderTrackingSheet from '@/components/OrderTrackingSheet';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -13,17 +14,15 @@ import { CampusNode, Order, OrderMessage, OrderStatus, Restaurant } from '@/type
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
 import SafetySheetModal from '@/components/SafetySheetModal';
-import OrderHistoryModal, { OrderHistoryHeaderButton } from '@/components/OrderHistoryModal';
 import { theme, ThemeColors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useFocusEffect, useNavigation } from 'expo-router';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   Modal,
-  Platform,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -82,7 +81,7 @@ type PaymentMethod = 'apple_pay' | 'test_card';
 function statusMeta(status: OrderStatus) {
   switch (status) {
     case 'pending_match':
-      return { label: 'Finding a courier', tone: 'warning' as const };
+      return { label: 'Finding a Hopper', tone: 'warning' as const };
     case 'matched':
       return { label: 'Courier matched', tone: 'info' as const };
     case 'picked_up':
@@ -97,9 +96,9 @@ function statusMeta(status: OrderStatus) {
 function requesterStatusCopy(status: OrderStatus) {
   switch (status) {
     case 'pending_match':
-      return 'We’re looking for a courier already walking your way.';
+      return 'We’re looking for a Hopper already walking your way.';
     case 'matched':
-      return 'A courier is heading to pickup. They’ll claim the bag under your pickup name.';
+      return 'A Hopper is heading to pickup. They’ll claim the bag under your pickup name.';
     case 'picked_up':
       return 'Your food is on the way. You’ll share a 4-digit PIN when they arrive.';
     default:
@@ -133,19 +132,6 @@ async function hydrateActiveOrder(order: Order): Promise<ActiveOrderView> {
     restaurantPoint: parseGeoPoint(restaurantResult.data?.location),
     dropoffPoint: parseGeoPoint(dropoffResult.data?.location),
   };
-}
-
-function cardElevation(colors: ThemeColors, isDark: boolean) {
-  return Platform.select({
-    ios: {
-      shadowColor: colors.shadow,
-      shadowOpacity: isDark ? 0.35 : 0.07,
-      shadowRadius: 18,
-      shadowOffset: { width: 0, height: 8 },
-    },
-    android: { elevation: 3 },
-    default: {},
-  });
 }
 
 function StatusBadge({
@@ -221,7 +207,6 @@ export default function RequesterScreen() {
   const colors = theme[colorScheme];
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
-  const elevation = cardElevation(colors, isDark);
 
   const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
   const [nodes, setNodes] = useState<CampusNode[]>([]);
@@ -243,25 +228,15 @@ export default function RequesterScreen() {
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
   const dropoffTouchedRef = useRef(false);
-  const [historyVisible, setHistoryVisible] = useState(false);
   const [safetyVisible, setSafetyVisible] = useState(false);
   const [courierArrived, setCourierArrived] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
-  const navigation = useNavigation();
 
   useEffect(() => {
     activeOrderRef.current = activeOrder;
   }, [activeOrder]);
-
-  useLayoutEffect(() => {
-    navigation.setOptions({
-      headerLeft: () => (
-        <OrderHistoryHeaderButton onPress={() => setHistoryVisible(true)} />
-      ),
-    });
-  }, [navigation]);
 
   useEffect(() => {
     bootstrap();
@@ -556,7 +531,7 @@ export default function RequesterScreen() {
     if (!pickupName.trim()) {
       Alert.alert(
         'Pickup name required',
-        'Enter the name on the restaurant order so your courier can claim the bag.'
+        'Enter the name on the restaurant order so your Hopper can claim the bag.'
       );
       return;
     }
@@ -581,7 +556,7 @@ export default function RequesterScreen() {
     if (!nameOnBag) {
       Alert.alert(
         'Pickup name required',
-        'Enter the name on the restaurant order so your courier can claim the bag.'
+        'Enter the name on the restaurant order so your Hopper can claim the bag.'
       );
       return;
     }
@@ -687,7 +662,7 @@ export default function RequesterScreen() {
 
     const pickedUp = activeOrder.order.status === 'picked_up';
     const copy = pickedUp
-      ? 'Your courier already picked up the food. If you cancel now, you will not get a refund.'
+      ? 'Your Hopper already picked up the food. If you cancel now, you will not get a refund.'
       : 'This cancels the delivery. You can place a new order anytime.';
 
     Alert.alert(pickedUp ? 'Cancel without a refund?' : 'Cancel this order?', copy, [
@@ -753,21 +728,14 @@ export default function RequesterScreen() {
     Boolean(activeOrder?.order.walker_id) &&
     (activeOrder?.order.status === 'matched' || activeOrder?.order.status === 'picked_up') &&
     !walkerPoint;
-  const historyModal = (
-    <OrderHistoryModal visible={historyVisible} onClose={() => setHistoryVisible(false)} />
-  );
-
   if (loading) {
     return (
-      <>
       <View style={[styles.centered, { backgroundColor: colors.background }]}>
         <ActivityIndicator size="large" color={colors.accent} />
         <Text style={[styles.loadingLabel, { color: colors.muted }]}>
           Loading campus kitchens…
         </Text>
       </View>
-      {historyModal}
-      </>
     );
   }
 
@@ -787,10 +755,10 @@ export default function RequesterScreen() {
         <Text style={[styles.eyebrow, { color: colors.accent }]}>COMPLETE</Text>
         <Text style={[styles.title, { color: colors.text }]}>Delivered!</Text>
         <Text style={[styles.subtitle, { color: colors.muted }]}>
-          Your walker dropped the order at {activeOrder.dropoffName}. Rate the drop and add a tip if you want.
+          Your Hopper dropped the order at {activeOrder.dropoffName}. Rate the drop and add a tip if you want.
         </Text>
 
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+        <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
           <StatusBadge {...statusMeta('delivered')} colors={colors} />
           <View style={styles.timelineWrap}>
             <StatusTimeline status="delivered" colors={colors} />
@@ -815,7 +783,7 @@ export default function RequesterScreen() {
           <Text style={[styles.metaValue, { color: colors.text }]}>{activeOrder.dropoffName}</Text>
         </View>
 
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+        <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
           <Text style={[styles.sectionLabel, { color: colors.text }]}>How was the drop?</Text>
           <View style={styles.starRow}>
             {[1, 2, 3, 4, 5].map((value) => {
@@ -928,89 +896,61 @@ export default function RequesterScreen() {
           <Text style={[styles.cancelText, { color: colors.muted }]}>Skip</Text>
         </TouchableOpacity>
       </ScrollView>
-      {historyModal}
       </>
     );
   }
 
   if (activeOrder) {
-    const meta =
+    const statusCopy =
       courierArrived && activeOrder.order.status === 'picked_up'
-        ? { label: 'Courier arrived', tone: 'warning' as const }
-        : statusMeta(activeOrder.order.status);
+        ? 'Your Hopper is at the dorm. Share the 4-digit handoff PIN now.'
+        : requesterStatusCopy(activeOrder.order.status);
+    const pickupName = activeOrder.order.pickup_name?.trim() || 'Not provided';
+
     return (
       <>
-      <ScrollView
-        style={[styles.screen, { backgroundColor: colors.background }]}
-        contentContainerStyle={contentStyle}
-        showsVerticalScrollIndicator={false}
-        alwaysBounceVertical
-        refreshControl={refreshControl}
-      >
-        <Text style={[styles.eyebrow, { color: colors.accent }]}>IN PROGRESS</Text>
-        <Text style={[styles.title, { color: colors.text }]}>Order status</Text>
-        <Text style={[styles.subtitle, { color: colors.muted }]}>
-          {courierArrived && activeOrder.order.status === 'picked_up'
-            ? 'Your courier is at the dorm. Share the 4-digit handoff PIN now.'
-            : requesterStatusCopy(activeOrder.order.status)}
-        </Text>
-
-        <ActiveOrderCard
-          colors={colors}
-          elevation={elevation}
-          statusLabel={meta.label}
-          statusTone={meta.tone}
-          restaurantName={activeOrder.restaurantName}
-          dropoffName={activeOrder.dropoffName}
-          pickup={activeOrder.restaurantPoint}
-          dropoff={activeOrder.dropoffPoint}
-          walker={walkerPoint}
-          isDark={isDark}
-          isPendingMatch={activeOrder.order.status === 'pending_match'}
-          orderStatus={activeOrder.order.status}
-          pickupCode={
-            activeOrder.order.status === 'matched' || activeOrder.order.status === 'picked_up'
-              ? activeOrder.order.pickup_code
-              : null
-          }
-          waitingForWalkerGps={waitingForWalkerGps}
-          onOpenChat={openChat}
-          onOpenSafety={openSafety}
-        />
-
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-          <Text style={[styles.metaLabel, { color: colors.muted }]}>Pickup name</Text>
-          <Text style={[styles.metaValue, { color: colors.text }]}>
-            {activeOrder.order.pickup_name?.trim() || 'Not provided'}
-          </Text>
-          <Text style={[styles.hint, { color: colors.hint }]}>
-            This is the name on the restaurant order bag.
-          </Text>
+        <View style={[styles.trackingScreen, { backgroundColor: colors.background }]}>
+          <MapViewContainer
+            pickup={activeOrder.restaurantPoint}
+            dropoff={activeOrder.dropoffPoint}
+            walker={walkerPoint}
+            pickupTitle={activeOrder.restaurantName}
+            dropoffTitle={activeOrder.dropoffName}
+            colors={colors}
+            isDark={isDark}
+            variant="fullscreen"
+            bottomPadding={320}
+          />
+          <OrderTrackingSheet
+            colors={colors}
+            dropoffName={activeOrder.dropoffName}
+            restaurantName={activeOrder.restaurantName}
+            pickupName={pickupName}
+            orderStatus={activeOrder.order.status}
+            statusCopy={statusCopy}
+            pickupCode={
+              activeOrder.order.status === 'matched' || activeOrder.order.status === 'picked_up'
+                ? activeOrder.order.pickup_code
+                : null
+            }
+            isPendingMatch={activeOrder.order.status === 'pending_match'}
+            waitingForWalkerGps={waitingForWalkerGps}
+            cancelling={cancelling}
+            onOpenChat={openChat}
+            onOpenSafety={openSafety}
+            onCancel={handleCancelRequest}
+          />
         </View>
-        <TouchableOpacity
-          onPress={handleCancelRequest}
-          disabled={cancelling}
-          activeOpacity={0.8}
-          style={styles.cancelTextButton}
-        >
-          {cancelling ? (
-            <ActivityIndicator color={colors.muted} />
-          ) : (
-            <Text style={[styles.cancelText, { color: colors.muted }]}>Cancel order</Text>
-          )}
-        </TouchableOpacity>
-      </ScrollView>
-      <OrderChatModal
-        orderId={activeOrder.order.id}
-        visible={chatVisible}
-        onClose={() => setChatVisible(false)}
-      />
-      <SafetySheetModal
-        visible={safetyVisible}
-        orderId={activeOrder.order.id}
-        onClose={() => setSafetyVisible(false)}
-      />
-      {historyModal}
+        <OrderChatModal
+          orderId={activeOrder.order.id}
+          visible={chatVisible}
+          onClose={() => setChatVisible(false)}
+        />
+        <SafetySheetModal
+          visible={safetyVisible}
+          orderId={activeOrder.order.id}
+          onClose={() => setSafetyVisible(false)}
+        />
       </>
     );
   }
@@ -1025,10 +965,9 @@ export default function RequesterScreen() {
       alwaysBounceVertical
       refreshControl={refreshControl}
     >
-      <Text style={[styles.eyebrow, { color: colors.accent }]}>ORDER</Text>
-      <Text style={[styles.title, { color: colors.text }]}>Campus delivery</Text>
+      <Text style={[styles.title, { color: colors.text }]}>Deliver to Your Dorm</Text>
       <Text style={[styles.subtitle, { color: colors.muted }]}>
-        Pick a kitchen and a dorm. We’ll match a courier already walking that way.
+        Pick a kitchen and a dorm. We’ll match a Hopper already walking that way.
       </Text>
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
@@ -1055,29 +994,49 @@ export default function RequesterScreen() {
                 style={[
                   styles.selectRow,
                   {
-                    backgroundColor: isSelected ? colors.accentSoft : colors.card,
-                    borderColor: isSelected ? colors.accent : colors.border,
+                    backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
+                    borderColor: isSelected ? colors.selectedBg : colors.border,
                   },
-                  elevation,
                 ]}
               >
-                <View style={[styles.iconChip, { backgroundColor: isSelected ? colors.card : colors.inputBg }]}>
+                <View
+                  style={[
+                    styles.iconChip,
+                    {
+                      backgroundColor: isSelected
+                        ? 'rgba(255,255,255,0.22)'
+                        : colors.inputBg,
+                    },
+                  ]}
+                >
                   <Ionicons
                     name="fast-food-outline"
                     size={18}
-                    color={isSelected ? colors.accent : colors.muted}
+                    color={isSelected ? colors.selectedText : colors.muted}
                   />
                 </View>
                 <View style={styles.selectCopy}>
-                  <Text style={[styles.selectTitle, { color: colors.text }]}>{restaurant.name}</Text>
-                  <Text style={[styles.selectSubtitle, { color: colors.muted }]}>
+                  <Text
+                    style={[
+                      styles.selectTitle,
+                      { color: isSelected ? colors.selectedText : colors.text },
+                    ]}
+                  >
+                    {restaurant.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.selectSubtitle,
+                      { color: isSelected ? colors.selectedText : '#6B7280' },
+                    ]}
+                  >
                     Open now · campus pickup
                   </Text>
                 </View>
                 <Ionicons
                   name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                   size={20}
-                  color={isSelected ? colors.accent : colors.hint}
+                  color={isSelected ? colors.selectedText : colors.hint}
                 />
               </TouchableOpacity>
             );
@@ -1110,29 +1069,49 @@ export default function RequesterScreen() {
                 style={[
                   styles.selectRow,
                   {
-                    backgroundColor: isSelected ? colors.accentSoft : colors.card,
-                    borderColor: isSelected ? colors.accent : colors.border,
+                    backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
+                    borderColor: isSelected ? colors.selectedBg : colors.border,
                   },
-                  elevation,
                 ]}
               >
-                <View style={[styles.iconChip, { backgroundColor: isSelected ? colors.card : colors.inputBg }]}>
+                <View
+                  style={[
+                    styles.iconChip,
+                    {
+                      backgroundColor: isSelected
+                        ? 'rgba(255,255,255,0.22)'
+                        : colors.inputBg,
+                    },
+                  ]}
+                >
                   <Ionicons
                     name="home-outline"
                     size={18}
-                    color={isSelected ? colors.accent : colors.muted}
+                    color={isSelected ? colors.selectedText : colors.muted}
                   />
                 </View>
                 <View style={styles.selectCopy}>
-                  <Text style={[styles.selectTitle, { color: colors.text }]}>{node.name}</Text>
-                  <Text style={[styles.selectSubtitle, { color: colors.muted }]}>
+                  <Text
+                    style={[
+                      styles.selectTitle,
+                      { color: isSelected ? colors.selectedText : colors.text },
+                    ]}
+                  >
+                    {node.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.selectSubtitle,
+                      { color: isSelected ? colors.selectedText : colors.muted },
+                    ]}
+                  >
                     Residence dropoff
                   </Text>
                 </View>
                 <Ionicons
                   name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
                   size={20}
-                  color={isSelected ? colors.accent : colors.hint}
+                  color={isSelected ? colors.selectedText : colors.hint}
                 />
               </TouchableOpacity>
             );
@@ -1141,7 +1120,7 @@ export default function RequesterScreen() {
       </View>
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Pickup name</Text>
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+      <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
           value={pickupName}
           onChangeText={setPickupName}
@@ -1156,11 +1135,11 @@ export default function RequesterScreen() {
           ]}
         />
         <Text style={[styles.hint, { color: colors.hint }]}>
-          Required. Your courier uses this name to claim the bag at the restaurant.
+          Required. Your Hopper uses this name to claim the bag at the restaurant.
         </Text>
       </View>
 
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+      <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <Text style={[styles.sectionLabel, { color: colors.text }]}>Price preview</Text>
         <View style={styles.priceRow}>
           <Text style={[styles.priceLabel, { color: colors.muted }]}>Base fee</Text>
@@ -1177,8 +1156,8 @@ export default function RequesterScreen() {
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
         <View style={styles.priceRow}>
           <Text style={[styles.totalLabel, { color: colors.text }]}>Total</Text>
-          <View style={[styles.metricPill, { backgroundColor: colors.accentSoft }]}>
-            <Text style={[styles.metricPillText, { color: colors.accentText }]}>
+          <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
+            <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
               {formatCents(TOTAL_FEE_CENTS)}
             </Text>
           </View>
@@ -1282,12 +1261,12 @@ export default function RequesterScreen() {
               style={[
                 styles.methodRow,
                 {
-                  backgroundColor: paymentMethod === 'apple_pay' ? colors.accentSoft : colors.inputBg,
+                  backgroundColor: paymentMethod === 'apple_pay' ? colors.accentSoft : '#FFFFFF',
                   borderColor: paymentMethod === 'apple_pay' ? colors.accent : colors.border,
                 },
               ]}
             >
-              <View style={[styles.iconChip, { backgroundColor: colors.card }]}>
+              <View style={[styles.iconChip, { backgroundColor: colors.inputBg }]}>
                 <Ionicons name="logo-apple" size={18} color={colors.text} />
               </View>
               <View style={styles.methodCopy}>
@@ -1308,12 +1287,12 @@ export default function RequesterScreen() {
               style={[
                 styles.methodRow,
                 {
-                  backgroundColor: paymentMethod === 'test_card' ? colors.accentSoft : colors.inputBg,
+                  backgroundColor: paymentMethod === 'test_card' ? colors.accentSoft : '#FFFFFF',
                   borderColor: paymentMethod === 'test_card' ? colors.accent : colors.border,
                 },
               ]}
             >
-              <View style={[styles.iconChip, { backgroundColor: colors.card }]}>
+              <View style={[styles.iconChip, { backgroundColor: colors.inputBg }]}>
                 <Ionicons name="card-outline" size={18} color={colors.text} />
               </View>
               <View style={styles.methodCopy}>
@@ -1355,13 +1334,15 @@ export default function RequesterScreen() {
         </View>
       </Modal>
     </ScrollView>
-    {historyModal}
     </>
   );
 }
 
 const styles = StyleSheet.create({
   screen: {
+    flex: 1,
+  },
+  trackingScreen: {
     flex: 1,
   },
   content: {
@@ -1395,9 +1376,10 @@ const styles = StyleSheet.create({
     marginBottom: 24,
   },
   sectionLabel: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
-    letterSpacing: -0.2,
+    letterSpacing: -0.3,
+    color: '#111827',
     marginBottom: 12,
   },
   list: {
@@ -1423,6 +1405,7 @@ const styles = StyleSheet.create({
   },
   selectSubtitle: {
     fontSize: 13,
+    color: '#6B7280',
     marginTop: 2,
   },
   emptyCard: {
@@ -1476,13 +1459,13 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 54,
+    height: 56,
   },
   buttonDisabled: {
     opacity: 0.42,
   },
   buttonText: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.2,
   },
@@ -1576,6 +1559,7 @@ const styles = StyleSheet.create({
   },
   hint: {
     fontSize: 13,
+    color: '#6B7280',
   },
   nameInput: {
     borderWidth: 1,
@@ -1607,7 +1591,7 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheetBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   sheet: {

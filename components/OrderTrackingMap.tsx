@@ -12,15 +12,6 @@ const CAMPUS_FALLBACK = {
   longitudeDelta: 0.03,
 };
 
-const DARK_MAP_STYLE = [
-  { elementType: 'geometry', stylers: [{ color: '#15171C' }] },
-  { elementType: 'labels.text.fill', stylers: [{ color: '#9CA3AF' }] },
-  { elementType: 'labels.text.stroke', stylers: [{ color: '#0D0E11' }] },
-  { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#1F242D' }] },
-  { featureType: 'water', elementType: 'geometry', stylers: [{ color: '#0D0E11' }] },
-  { featureType: 'poi', elementType: 'geometry', stylers: [{ color: '#1A1D23' }] },
-];
-
 type OrderTrackingMapProps = {
   pickup: LatLngPoint | null;
   dropoff: LatLngPoint | null;
@@ -28,7 +19,9 @@ type OrderTrackingMapProps = {
   pickupTitle: string;
   dropoffTitle: string;
   colors: ThemeColors;
-  isDark: boolean;
+  isDark?: boolean;
+  variant?: 'card' | 'fullscreen';
+  bottomPadding?: number;
 };
 
 function OrderTrackingMap({
@@ -38,10 +31,12 @@ function OrderTrackingMap({
   pickupTitle,
   dropoffTitle,
   colors,
-  isDark,
+  variant = 'card',
+  bottomPadding = 56,
 }: OrderTrackingMapProps) {
   const mapRef = useRef<MapView>(null);
   const readyRef = useRef(false);
+  const fullscreen = variant === 'fullscreen';
 
   const coordinates = useMemo(
     () => [pickup, dropoff, walker].filter((point): point is LatLngPoint => point !== null),
@@ -50,8 +45,19 @@ function OrderTrackingMap({
 
   const followPoints = useMemo(() => {
     if (walker && dropoff) return [walker, dropoff];
+    if (dropoff && !walker && fullscreen) return [dropoff];
     return coordinates;
-  }, [walker, dropoff, coordinates]);
+  }, [walker, dropoff, coordinates, fullscreen]);
+
+  const edgePadding = useMemo(
+    () => ({
+      top: fullscreen ? 72 : 56,
+      right: 48,
+      bottom: fullscreen ? bottomPadding + 24 : 56,
+      left: 48,
+    }),
+    [fullscreen, bottomPadding]
+  );
 
   const initialRegion = useMemo(() => {
     if (followPoints.length >= 2) {
@@ -82,7 +88,7 @@ function OrderTrackingMap({
     if (!readyRef.current) return;
     if (followPoints.length >= 2) {
       mapRef.current?.fitToCoordinates(followPoints, {
-        edgePadding: { top: 56, right: 48, bottom: 56, left: 48 },
+        edgePadding,
         animated: true,
       });
       return;
@@ -98,11 +104,16 @@ function OrderTrackingMap({
         450
       );
     }
-  }, [followPoints]);
+  }, [followPoints, edgePadding]);
 
   if (Platform.OS === 'web') {
     return (
-      <View style={[styles.fallback, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+      <View
+        style={[
+          fullscreen ? styles.fallbackFull : styles.fallback,
+          { backgroundColor: colors.inputBg, borderColor: colors.border },
+        ]}
+      >
         <Ionicons name="map-outline" size={22} color={colors.muted} />
         <Text style={[styles.fallbackText, { color: colors.muted }]}>
           Live tracking map is available on iOS and Android.
@@ -112,14 +123,18 @@ function OrderTrackingMap({
   }
 
   return (
-    <View style={[styles.wrap, { borderColor: colors.border }]}>
+    <View
+      style={[
+        fullscreen ? styles.wrapFull : styles.wrap,
+        !fullscreen && { borderColor: colors.border },
+      ]}
+    >
       <MapView
         ref={mapRef}
         provider={PROVIDER_DEFAULT}
-        style={styles.map}
+        style={fullscreen ? styles.mapFull : styles.map}
         initialRegion={initialRegion}
-        customMapStyle={isDark ? DARK_MAP_STYLE : []}
-        userInterfaceStyle={isDark ? 'dark' : 'light'}
+        userInterfaceStyle="light"
         liteMode={false}
         pitchEnabled={false}
         rotateEnabled={false}
@@ -129,7 +144,7 @@ function OrderTrackingMap({
           readyRef.current = true;
           if (followPoints.length >= 2) {
             mapRef.current?.fitToCoordinates(followPoints, {
-              edgePadding: { top: 56, right: 48, bottom: 56, left: 48 },
+              edgePadding,
               animated: false,
             });
             return;
@@ -160,7 +175,7 @@ function OrderTrackingMap({
             coordinate={dropoff}
             title={dropoffTitle}
             description="Dropoff"
-            pinColor={colors.info}
+            pinColor={colors.text}
           />
         ) : null}
         {walker ? (
@@ -172,17 +187,19 @@ function OrderTrackingMap({
             tracksViewChanges
             zIndex={10}
           >
-            <View style={[styles.walkerPulse, { borderColor: colors.warningSoft }]}>
-              <View style={[styles.walkerDot, { backgroundColor: colors.warning }]} />
+            <View style={[styles.walkerPulse, { borderColor: colors.accentSoft }]}>
+              <View style={[styles.walkerDot, { backgroundColor: colors.accent }]} />
             </View>
           </Marker>
         ) : null}
       </MapView>
-      <View style={[styles.legend, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
-        <LegendSwatch color={colors.accent} label="Pickup" textColor={colors.muted} />
-        <LegendSwatch color={colors.info} label="Dropoff" textColor={colors.muted} />
-        <LegendSwatch color={colors.warning} label="Walker" textColor={colors.muted} />
-      </View>
+      {!fullscreen ? (
+        <View style={[styles.legend, { backgroundColor: colors.background, borderTopColor: colors.border }]}>
+          <LegendSwatch color={colors.accent} label="Pickup" textColor={colors.muted} />
+          <LegendSwatch color={colors.text} label="Dropoff" textColor={colors.muted} />
+          <LegendSwatch color={colors.accent} label="Walker" textColor={colors.muted} />
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -213,9 +230,15 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
   },
+  wrapFull: {
+    ...StyleSheet.absoluteFill,
+  },
   map: {
     width: '100%',
     height: 228,
+  },
+  mapFull: {
+    ...StyleSheet.absoluteFill,
   },
   legend: {
     flexDirection: 'row',
@@ -257,6 +280,13 @@ const styles = StyleSheet.create({
     minHeight: 140,
     borderRadius: 14,
     borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  fallbackFull: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

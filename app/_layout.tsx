@@ -1,8 +1,10 @@
 import { useFonts } from 'expo-font';
-import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import "../global.css";
 
@@ -120,27 +122,30 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav({ session }: { session: Session | null }) {
-  const colorScheme = useColorScheme();
-
   return (
-    <SafeStripeProvider>
-      <ThemeProvider value={colorScheme === 'dark' ? DarkTheme : DefaultTheme}>
-        {session ? (
-          <Stack>
-            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-            <Stack.Screen name="profile" options={{ presentation: 'modal' }} />
-            <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-          </Stack>
-        ) : (
-          <AuthView />
-        )}
-        <OfflineNotice />
-      </ThemeProvider>
-    </SafeStripeProvider>
+    <GestureHandlerRootView style={styles.root}>
+      <SafeStripeProvider>
+        <ThemeProvider value={DefaultTheme}>
+          {session ? (
+            <Stack>
+              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+              <Stack.Screen name="profile" options={{ presentation: 'card' }} />
+              <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+            </Stack>
+          ) : (
+            <AuthView />
+          )}
+          <OfflineNotice />
+        </ThemeProvider>
+      </SafeStripeProvider>
+    </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
   loading: {
     flex: 1,
     alignItems: 'center',
