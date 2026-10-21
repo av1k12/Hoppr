@@ -5,9 +5,12 @@ import { supabase } from '@/lib/supabase';
 import { Profile } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Animated,
+  Dimensions,
+  Easing,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -21,6 +24,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
+const SHEET_SLIDE_DISTANCE = Math.min(Dimensions.get('window').height * 0.55, 520);
 
 type VerificationModalProps = {
   visible: boolean;
@@ -51,6 +55,7 @@ export default function VerificationModal({
   const colors = theme[colorScheme];
   const insets = useSafeAreaInsets();
 
+  const [presented, setPresented] = useState(visible);
   const [campusEmail, setCampusEmail] = useState('');
   const [code, setCode] = useState('');
   const [codeSent, setCodeSent] = useState(false);
@@ -58,6 +63,12 @@ export default function VerificationModal({
   const [codeError, setCodeError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const backdropOpacity = useRef(new Animated.Value(0)).current;
+  const sheetY = useRef(new Animated.Value(SHEET_SLIDE_DISTANCE)).current;
+  const closingRef = useRef(false);
+  const codeInputRef = useRef<TextInput>(null);
+  const verifyInFlightRef = useRef(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -70,6 +81,65 @@ export default function VerificationModal({
     setSending(false);
     setSubmitting(false);
   }, [visible, initialEmail]);
+
+  useEffect(() => {
+    if (visible) {
+      closingRef.current = false;
+      setPresented(true);
+      backdropOpacity.setValue(0);
+      sheetY.setValue(SHEET_SLIDE_DISTANCE);
+      Animated.parallel([
+        Animated.timing(backdropOpacity, {
+          toValue: 1,
+          duration: 200,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheetY, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+      return;
+    }
+
+    if (!presented || closingRef.current) return;
+
+    closingRef.current = true;
+    Animated.parallel([
+      Animated.timing(backdropOpacity, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(sheetY, {
+        toValue: SHEET_SLIDE_DISTANCE,
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        setPresented(false);
+        closingRef.current = false;
+      }
+    });
+  }, [visible, presented, backdropOpacity, sheetY]);
+
+  function requestClose() {
+    if (closingRef.current) return;
+    onClose();
+  }
+
+  function isSuccessPayload(data: unknown): boolean {
+    if (!data || typeof data !== 'object') return false;
+    if ('error' in data && (data as { error?: unknown }).error) return false;
+    if ('success' in data) return (data as { success?: unknown }).success === true;
+    return true;
+  }
 
   async function handleSendCode() {
     const email = campusEmail.trim().toLowerCase();
@@ -89,7 +159,7 @@ export default function VerificationModal({
         body: { email },
       });
 
-      if (error || (data && typeof data === 'object' && 'error' in data && data.error)) {
+      if (error || !isSuccessPayload(data)) {
         throw new Error(
           functionErrorMessage(error, data, 'Failed to send the campus code. Try again.')
         );
@@ -97,6 +167,7 @@ export default function VerificationModal({
 
       setCodeSent(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      setTimeout(() => codeInputRef.current?.focus(), 80);
     } catch (err: unknown) {
       const message =
         err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
@@ -109,15 +180,16 @@ export default function VerificationModal({
     }
   }
 
-  async function handleVerify() {
+  async function verifyWithCode(nextCode: string) {
     const email = campusEmail.trim().toLowerCase();
-    const nextCode = code.trim();
     if (!/^\d{4}$/.test(nextCode)) {
       setCodeError('Enter the 4-digit code from your email.');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
+    if (verifyInFlightRef.current) return;
 
+    verifyInFlightRef.current = true;
     setSubmitting(true);
     setCodeError(null);
 
@@ -126,7 +198,7 @@ export default function VerificationModal({
         body: { email, code: nextCode },
       });
 
-      if (error || (data && typeof data === 'object' && 'error' in data && data.error)) {
+      if (error || !isSuccessPayload(data)) {
         throw new Error(functionErrorMessage(error, data, 'Incorrect or expired code.'));
       }
 
@@ -141,7 +213,7 @@ export default function VerificationModal({
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onVerified?.(profile);
-      onClose();
+      requestClose();
     } catch (err: unknown) {
       const message =
         err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
@@ -150,161 +222,195 @@ export default function VerificationModal({
       setCodeError(message);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
+      verifyInFlightRef.current = false;
       setSubmitting(false);
     }
   }
 
-  return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.sheetRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <Pressable style={styles.sheetBackdrop} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              paddingBottom: insets.bottom + 16,
-            },
-          ]}
-        >
-          <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
-          <View style={styles.sheetHeader}>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Campus verification</Text>
-            <TouchableOpacity onPress={onClose} hitSlop={12}>
-              <Ionicons name="close" size={22} color={colors.muted} />
-            </TouchableOpacity>
-          </View>
-          <Text style={[styles.lead, { color: colors.muted }]}>
-            Students share dorms, dining halls, and late-night routes. Verifying a .edu address
-            keeps Hoppr limited to campus and builds trust before anyone carries a drop.
-          </Text>
+  async function handleVerify() {
+    await verifyWithCode(code.trim());
+  }
 
-          <Text style={[styles.fieldLabel, { color: colors.muted }]}>University email</Text>
-          <TextInput
-            value={campusEmail}
-            onChangeText={(value) => {
-              setCampusEmail(value);
-              if (emailError) setEmailError(null);
-            }}
-            autoCapitalize="none"
-            autoCorrect={false}
-            keyboardType="email-address"
-            placeholder="you@purdue.edu"
-            placeholderTextColor={colors.hint}
-            editable={!sending && !submitting}
+  return (
+    <Modal
+      visible={presented}
+      transparent
+      animationType="none"
+      onRequestClose={requestClose}
+    >
+      <View style={styles.root}>
+        <Animated.View
+          style={[styles.backdropLayer, { opacity: backdropOpacity }]}
+          pointerEvents="auto"
+        >
+          <Pressable style={styles.backdropFill} onPress={requestClose} />
+        </Animated.View>
+
+        <KeyboardAvoidingView
+          style={styles.sheetRoot}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          pointerEvents="box-none"
+        >
+          <Animated.View
             style={[
-              styles.input,
+              styles.sheet,
               {
-                color: colors.text,
-                backgroundColor: colors.inputBg,
-                borderColor: emailError ? colors.error : colors.border,
+                backgroundColor: colors.card,
+                borderColor: colors.border,
+                paddingBottom: insets.bottom + 16,
+                transform: [{ translateY: sheetY }],
               },
             ]}
-          />
-          {emailError ? (
-            <Text style={[styles.errorText, { color: colors.error }]}>{emailError}</Text>
-          ) : (
-            <Text style={[styles.hint, { color: colors.hint }]}>
-              Must end in .edu. We’ll email a 4-digit campus code that expires in 10 minutes.
+          >
+            <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
+            <View style={styles.sheetHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Campus verification</Text>
+              <TouchableOpacity onPress={requestClose} hitSlop={12}>
+                <Ionicons name="close" size={22} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+            <Text style={[styles.lead, { color: colors.muted }]}>
+              Students share dorms, dining halls, and late-night routes. Verifying a .edu address
+              keeps Hoppr limited to campus and builds trust before anyone carries a drop.
             </Text>
-          )}
 
-          {!codeSent ? (
-            <TouchableOpacity
-              onPress={handleSendCode}
-              disabled={sending}
-              activeOpacity={0.85}
+            <Text style={[styles.fieldLabel, { color: colors.muted }]}>University email</Text>
+            <TextInput
+              value={campusEmail}
+              onChangeText={(value) => {
+                setCampusEmail(value);
+                if (emailError) setEmailError(null);
+              }}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="email-address"
+              placeholder="you@purdue.edu"
+              placeholderTextColor={colors.hint}
+              editable={!sending && !submitting}
               style={[
-                styles.button,
-                { backgroundColor: colors.buttonBg },
-                sending && styles.buttonDisabled,
+                styles.input,
+                {
+                  color: colors.text,
+                  backgroundColor: colors.inputBg,
+                  borderColor: emailError ? colors.error : colors.border,
+                },
               ]}
-            >
-              {sending ? (
-                <ActivityIndicator color={colors.buttonText} />
-              ) : (
-                <Text style={[styles.buttonText, { color: colors.buttonText }]}>Send Code</Text>
-              )}
-            </TouchableOpacity>
-          ) : (
-            <>
-              <Text style={[styles.fieldLabel, { color: colors.muted }]}>Verification code</Text>
-              <TextInput
-                value={code}
-                onChangeText={(value) => {
-                  setCode(value.replace(/[^0-9]/g, '').slice(0, 4));
-                  if (codeError) setCodeError(null);
-                }}
-                keyboardType="number-pad"
-                maxLength={4}
-                placeholder="••••"
-                placeholderTextColor={colors.hint}
-                editable={!submitting}
-                style={[
-                  styles.input,
-                  styles.codeInput,
-                  {
-                    color: colors.text,
-                    backgroundColor: colors.inputBg,
-                    borderColor: codeError ? colors.error : colors.border,
-                  },
-                ]}
-              />
-              {codeError ? (
-                <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
-              ) : (
-                <Text style={[styles.hint, { color: colors.hint }]}>
-                  Check your campus inbox for the 4-digit code.
-                </Text>
-              )}
+            />
+            {emailError ? (
+              <Text style={[styles.errorText, { color: colors.error }]}>{emailError}</Text>
+            ) : (
+              <Text style={[styles.hint, { color: colors.hint }]}>
+                Must end in .edu. We’ll email a 4-digit campus code that expires in 10 minutes.
+              </Text>
+            )}
+
+            {!codeSent ? (
               <TouchableOpacity
-                onPress={handleVerify}
-                disabled={submitting || code.length !== 4}
+                onPress={handleSendCode}
+                disabled={sending}
                 activeOpacity={0.85}
                 style={[
                   styles.button,
                   { backgroundColor: colors.buttonBg },
-                  (submitting || code.length !== 4) && styles.buttonDisabled,
+                  sending && styles.buttonDisabled,
                 ]}
               >
-                {submitting ? (
+                {sending ? (
                   <ActivityIndicator color={colors.buttonText} />
                 ) : (
-                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                    Verify Campus ID
-                  </Text>
+                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>Send Code</Text>
                 )}
               </TouchableOpacity>
-              <TouchableOpacity
-                onPress={handleSendCode}
-                disabled={sending || submitting}
-                activeOpacity={0.8}
-                style={styles.resendLink}
-              >
-                <Text style={[styles.resendText, { color: colors.accent }]}>
-                  {sending ? 'Sending…' : 'Resend code'}
-                </Text>
-              </TouchableOpacity>
-            </>
-          )}
-        </View>
-      </KeyboardAvoidingView>
+            ) : (
+              <>
+                <Text style={[styles.fieldLabel, { color: colors.muted }]}>Verification code</Text>
+                <TextInput
+                  ref={codeInputRef}
+                  value={code}
+                  onChangeText={(value) => {
+                    const digits = value.replace(/[^0-9]/g, '').slice(0, 4);
+                    setCode(digits);
+                    if (codeError) setCodeError(null);
+                    if (digits.length === 4) {
+                      void verifyWithCode(digits);
+                    }
+                  }}
+                  keyboardType="number-pad"
+                  maxLength={4}
+                  autoFocus
+                  textContentType="oneTimeCode"
+                  autoComplete="one-time-code"
+                  placeholder="••••"
+                  placeholderTextColor={colors.hint}
+                  editable={!submitting}
+                  style={[
+                    styles.input,
+                    styles.codeInput,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.inputBg,
+                      borderColor: codeError ? colors.error : colors.border,
+                    },
+                  ]}
+                />
+                {codeError ? (
+                  <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
+                ) : (
+                  <Text style={[styles.hint, { color: colors.hint }]}>
+                    Check your campus inbox for the 4-digit code.
+                  </Text>
+                )}
+                <TouchableOpacity
+                  onPress={handleVerify}
+                  disabled={submitting || code.length !== 4}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.button,
+                    { backgroundColor: colors.buttonBg },
+                    (submitting || code.length !== 4) && styles.buttonDisabled,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color={colors.buttonText} />
+                  ) : (
+                    <Text style={[styles.buttonText, { color: colors.buttonText }]}>
+                      Verify Campus ID
+                    </Text>
+                  )}
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={handleSendCode}
+                  disabled={sending || submitting}
+                  activeOpacity={0.8}
+                  style={styles.resendLink}
+                >
+                  <Text style={[styles.resendText, { color: colors.accent }]}>
+                    {sending ? 'Sending…' : 'Resend code'}
+                  </Text>
+                </TouchableOpacity>
+              </>
+            )}
+          </Animated.View>
+        </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
 
 const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+  },
+  backdropLayer: {
+    ...StyleSheet.absoluteFill,
+  },
+  backdropFill: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
   sheetRoot: {
     flex: 1,
     justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   sheet: {
     borderTopLeftRadius: 28,

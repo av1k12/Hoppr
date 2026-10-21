@@ -189,6 +189,7 @@ export default function AuthView() {
           editable={!submitting}
           style={[
             styles.input,
+            styles.passwordInput,
             focusedField === 'password' && styles.inputFocused,
             error ? styles.inputError : null,
             { color: colors.text },
@@ -286,6 +287,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: 'transparent',
     marginBottom: 18,
+  },
+  // iOS stretches secureTextEntry placeholders unless letterSpacing is forced to 0.
+  passwordInput: {
+    letterSpacing: 0,
   },
   inputFocused: {
     borderColor: '#FF5A00',

@@ -106,7 +106,7 @@ Deno.serve(async (req) => {
 
     await admin.from('campus_verifications').delete().eq('user_id', user.id).eq('email', email);
 
-    return jsonResponse({ ok: true, profile });
+    return jsonResponse({ success: true, profile });
   } catch (err) {
     console.error('verify-campus-code error', err);
     return jsonResponse({ error: 'Unexpected error verifying campus code.' }, 500);
