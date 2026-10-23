@@ -1,4 +1,5 @@
 import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
+import DormPicker from '@/components/DormPicker';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
@@ -14,9 +15,9 @@ import { ActiveWalk, CampusNode, Order, OrderStatus, Profile } from '@/types/dat
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
-import SafetySheetModal, { SafetyHeaderButton } from '@/components/SafetySheetModal';
+import SafetySheetModal from '@/components/SafetySheetModal';
 import VerificationModal from '@/components/VerificationModal';
-import { theme, ThemeColors } from '@/constants/Colors';
+import { theme } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
@@ -26,6 +27,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Easing,
   Modal,
   RefreshControl,
   ScrollView,
@@ -48,6 +51,7 @@ type LiveWalk = {
   id: string;
   expiresAt: string;
   destinationNodeId: string;
+  detourToleranceMeters: number;
 };
 
 type IncomingOffer = {
@@ -126,28 +130,6 @@ function isMissingBucketError(error: { message?: string } | null) {
 
 const PICKUP_PHOTO_BUCKETS = ['deliveries', 'receipts', 'dropoff-photos'] as const;
 
-function StatusBadge({
-  label,
-  tone,
-  colors,
-}: {
-  label: string;
-  tone: 'info' | 'warning' | 'success';
-  colors: ThemeColors;
-}) {
-  const map = {
-    info: { bg: colors.infoSoft, fg: colors.info },
-    warning: { bg: colors.warningSoft, fg: colors.warning },
-    success: { bg: colors.successSoft, fg: colors.success },
-  }[tone];
-
-  return (
-    <View style={[styles.badge, { backgroundColor: map.bg }]}>
-      <Text style={[styles.badgeText, { color: map.fg }]}>{label}</Text>
-    </View>
-  );
-}
-
 export default function WalkerScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
@@ -173,8 +155,10 @@ export default function WalkerScreen() {
   const activeDeliveryIdRef = useRef<string | null>(null);
   const declinedOrderIdsRef = useRef<Set<string>>(new Set());
   const destinationNodeIdRef = useRef<string | null>(null);
+  const detourToleranceMetersRef = useRef(300);
   const incomingOfferIdRef = useRef<string | null>(null);
   const trackingWalkIdRef = useRef<string | null>(null);
+  const onlinePulse = useRef(new Animated.Value(1)).current;
   const [incomingOffer, setIncomingOffer] = useState<IncomingOffer | null>(null);
   const [respondingOffer, setRespondingOffer] = useState(false);
   const [arrivedAtDorm, setArrivedAtDorm] = useState(false);
@@ -235,7 +219,8 @@ export default function WalkerScreen() {
 
   useEffect(() => {
     destinationNodeIdRef.current = liveWalk?.destinationNodeId ?? null;
-  }, [liveWalk?.destinationNodeId]);
+    detourToleranceMetersRef.current = liveWalk?.detourToleranceMeters ?? 300;
+  }, [liveWalk?.destinationNodeId, liveWalk?.detourToleranceMeters]);
 
   useEffect(() => {
     if (userId) return;
@@ -297,13 +282,40 @@ export default function WalkerScreen() {
     return () => clearInterval(timer);
   }, [liveWalk?.id, liveWalk?.expiresAt, activeDelivery]);
 
+  useEffect(() => {
+    if (!liveWalk || activeDelivery) {
+      onlinePulse.stopAnimation();
+      onlinePulse.setValue(1);
+      return;
+    }
+
+    const pulse = Animated.loop(
+      Animated.sequence([
+        Animated.timing(onlinePulse, {
+          toValue: 0.35,
+          duration: 900,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(onlinePulse, {
+          toValue: 1,
+          duration: 900,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    pulse.start();
+    return () => {
+      pulse.stop();
+      onlinePulse.setValue(1);
+    };
+  }, [liveWalk?.id, activeDelivery, onlinePulse]);
+
   const presentIncomingOffer = useCallback(async (order: Order, announce: boolean) => {
     if (declinedOrderIdsRef.current.has(order.id)) return;
     if (incomingOfferIdRef.current && incomingOfferIdRef.current !== order.id) return;
     if (order.status !== 'pending_match') return;
-    if (destinationNodeIdRef.current && order.dropoff_node_id !== destinationNodeIdRef.current) {
-      return;
-    }
 
     const delivery = await hydrateDelivery(order);
     const offer: IncomingOffer = {
@@ -329,9 +341,11 @@ export default function WalkerScreen() {
     }
 
     try {
-      const order = await findPendingOrderForDropoff(destinationId, [
-        ...declinedOrderIdsRef.current,
-      ]);
+      const order = await findPendingOrderForDropoff(
+        destinationId,
+        detourToleranceMetersRef.current,
+        [...declinedOrderIdsRef.current]
+      );
       if (!order) {
         setIncomingOffer(null);
         return;
@@ -397,9 +411,9 @@ export default function WalkerScreen() {
       const next = payload.new as Order;
       if (next.status !== 'pending_match') return;
       if (activeDeliveryIdRef.current) return;
-      await presentIncomingOffer(next, true);
+      void loadIncomingOffer();
     },
-    [presentIncomingOffer]
+    [loadIncomingOffer]
   );
 
   const handlePendingOrderUpdate = useCallback(
@@ -408,7 +422,7 @@ export default function WalkerScreen() {
       if (activeDeliveryIdRef.current) return;
 
       if (next.status === 'pending_match') {
-        await presentIncomingOffer(next, true);
+        void loadIncomingOffer();
         return;
       }
 
@@ -417,7 +431,7 @@ export default function WalkerScreen() {
         void loadIncomingOffer();
       }
     },
-    [loadIncomingOffer, presentIncomingOffer]
+    [loadIncomingOffer]
   );
 
   const openChat = useCallback(() => setChatVisible(true), []);
@@ -459,7 +473,6 @@ export default function WalkerScreen() {
           event: 'INSERT',
           schema: 'public',
           table: 'orders',
-          filter: `dropoff_node_id=eq.${destinationId}`,
         },
         handlePendingOrderInsert
       )
@@ -469,7 +482,6 @@ export default function WalkerScreen() {
           event: 'UPDATE',
           schema: 'public',
           table: 'orders',
-          filter: `dropoff_node_id=eq.${destinationId}`,
         },
         handlePendingOrderUpdate
       )
@@ -530,10 +542,11 @@ export default function WalkerScreen() {
         .select('id, name, location');
 
       if (error) throw error;
-      setNodes(data ?? []);
-      if (data && data.length > 0) {
-        setSelectedNodeId(data[0].id);
-      }
+      const nextNodes = data ?? [];
+      setNodes(nextNodes);
+      setSelectedNodeId((current) =>
+        current && nextNodes.some((node) => node.id === current) ? current : null
+      );
     } catch (err: any) {
       Alert.alert('Error', 'Failed to fetch campus locations: ' + err.message);
     }
@@ -608,7 +621,7 @@ export default function WalkerScreen() {
 
     const { data, error } = await supabase
       .from('active_walks')
-      .select('id, expires_at, destination_node_id, is_matched')
+      .select('id, expires_at, destination_node_id, detour_tolerance_meters, is_matched')
       .eq('walker_id', userData.user.id)
       .eq('is_matched', false)
       .gt('expires_at', new Date().toISOString())
@@ -626,11 +639,15 @@ export default function WalkerScreen() {
       return;
     }
 
-    const walk = data as Pick<ActiveWalk, 'id' | 'expires_at' | 'destination_node_id'>;
+    const walk = data as Pick<
+      ActiveWalk,
+      'id' | 'expires_at' | 'destination_node_id' | 'detour_tolerance_meters'
+    >;
     setLiveWalk({
       id: walk.id,
       expiresAt: walk.expires_at,
       destinationNodeId: walk.destination_node_id,
+      detourToleranceMeters: Math.round(walk.detour_tolerance_meters),
     });
   }
 
@@ -697,12 +714,13 @@ export default function WalkerScreen() {
         id: walk.id,
         expiresAt: walk.expires_at,
         destinationNodeId: walk.destination_node_id,
+        detourToleranceMeters: Math.round(detourMeters),
       });
       setWalkRemainingMs(15 * 60 * 1000);
 
       Alert.alert(
         'Route Active',
-        'Your walk is live for the next 15 minutes. Incoming campus drops to this dorm will show up here to accept or decline.'
+        'Your walk is live for the next 15 minutes. Incoming campus drops near this dorm will show up here to accept or decline.'
       );
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to register walk.');
@@ -1115,7 +1133,6 @@ export default function WalkerScreen() {
     >
       <View style={styles.modalOverlay}>
         <View style={[styles.modalCard, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-          <StatusBadge label="Incoming drop" tone="info" colors={colors} />
           <Text style={[styles.modalTitle, { color: colors.text }]}>
             Campus order on your route
           </Text>
@@ -1254,15 +1271,24 @@ export default function WalkerScreen() {
         {isVerified && liveWalk && !activeDelivery ? (
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.liveHeader}>
-              <StatusBadge label="Live · unmatched" tone="info" colors={colors} />
-              <View style={styles.liveActions}>
-              <SafetyHeaderButton onPress={openSafety} />
-              <View style={[styles.timerBadge, { backgroundColor: colors.warningSoft }]}>
-                <Ionicons name="time-outline" size={14} color={colors.warning} />
-                <Text style={[styles.timerBadgeText, { color: colors.warning }]}>
-                  {formatCountdown(walkRemainingMs)}
-                </Text>
+              <View style={styles.onlineStatus}>
+                <Animated.View style={[styles.onlineDot, { opacity: onlinePulse }]} />
+                <Text style={styles.onlineLabel}>Online</Text>
               </View>
+              <View style={styles.liveActions}>
+                <TouchableOpacity
+                  onPress={openSafety}
+                  hitSlop={8}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open campus safety and support"
+                >
+                  <Ionicons name="shield-outline" size={18} color="#9CA3AF" />
+                </TouchableOpacity>
+                <View style={styles.timerRow}>
+                  <Ionicons name="time-outline" size={16} color="#4B5563" />
+                  <Text style={styles.timerText}>{formatCountdown(walkRemainingMs)}</Text>
+                </View>
               </View>
             </View>
             <Text style={[styles.sectionLabel, styles.sectionSpaced, { color: colors.text }]}>
@@ -1271,7 +1297,7 @@ export default function WalkerScreen() {
             <Text style={[styles.unverifiedCopy, { color: colors.muted }]}>
               Heading to{' '}
               {nodes.find((node) => node.id === liveWalk.destinationNodeId)?.name ?? 'campus'}. We’ll
-              ping you with Accept / Decline if a drop is headed to this dorm.
+              ping you with Accept / Decline if a drop is headed near this dorm.
             </Text>
             <TouchableOpacity
               onPress={handleLeaveRoute}
@@ -1316,78 +1342,12 @@ export default function WalkerScreen() {
         ) : liveWalk ? null : (
           <>
             <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination dorm</Text>
-            <View style={styles.list}>
-              {nodes.length === 0 ? (
-                <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-                  <Text style={[styles.emptyText, { color: colors.muted }]}>
-                    No campus locations available right now.
-                  </Text>
-                </View>
-              ) : (
-                nodes.map((node) => {
-                  const isSelected = selectedNodeId === node.id;
-                  return (
-                    <TouchableOpacity
-                      key={node.id}
-                      onPress={() => {
-                        if (node.id !== selectedNodeId) {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                        }
-                        setSelectedNodeId(node.id);
-                      }}
-                      activeOpacity={0.85}
-                      style={[
-                        styles.selectRow,
-                        {
-                          backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
-                          borderColor: isSelected ? colors.selectedBg : colors.border,
-                        },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.iconChip,
-                          {
-                            backgroundColor: isSelected
-                              ? 'rgba(255,255,255,0.22)'
-                              : colors.inputBg,
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name="home-outline"
-                          size={18}
-                          color={isSelected ? colors.selectedText : colors.muted}
-                        />
-                      </View>
-                      <View style={styles.selectCopy}>
-                        <Text
-                          style={[
-                            styles.selectTitle,
-                            { color: isSelected ? colors.selectedText : colors.text },
-                          ]}
-                        >
-                          {node.name}
-                        </Text>
-                        <Text
-                          style={[
-                            styles.selectSubtitle,
-                            { color: isSelected ? colors.selectedText : colors.muted },
-                          ]}
-                        >
-                          Campus dropoff node
-                        </Text>
-                      </View>
-                      <Ionicons
-                        name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                        size={20}
-                        color={isSelected ? colors.selectedText : colors.hint}
-                      />
-                    </TouchableOpacity>
-                  );
-                })
-              )}
-            </View>
+            <DormPicker
+              nodes={nodes}
+              selectedId={selectedNodeId}
+              onSelect={setSelectedNodeId}
+              subtitle="Campus dropoff node"
+            />
 
             <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
               <View style={styles.sliderHeader}>
@@ -1642,7 +1602,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.5,
     lineHeight: 30,
-    marginTop: 12,
+    marginTop: 0,
     marginBottom: 16,
   },
   matchDetails: {
@@ -1674,18 +1634,6 @@ const styles = StyleSheet.create({
     lineHeight: 32,
     marginTop: 8,
     marginBottom: 8,
-  },
-  badge: {
-    alignSelf: 'flex-start',
-    flexShrink: 1,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-  },
-  badgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.2,
   },
   routeRow: {
     flexDirection: 'row',
@@ -1851,23 +1799,36 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
-  liveActions: {
+  onlineStatus: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
-  timerBadge: {
+  onlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#10B981',
+  },
+  onlineLabel: {
+    color: '#374151',
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  liveActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  timerRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
   },
-  timerBadgeText: {
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: 0.3,
+  timerText: {
+    color: '#4B5563',
+    fontSize: 14,
+    fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   cancelTextButton: {

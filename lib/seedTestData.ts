@@ -11,8 +11,24 @@ const CAMPUS_RESTAURANTS = [
 ];
 
 const CAMPUS_NODES = [
-  { name: 'Wiley Hall', longitude: -86.9215, latitude: 40.4266 },
-  { name: 'Earhart', longitude: -86.9254, latitude: 40.4308 },
+  { name: 'Cary Quadrangle', longitude: -86.9183, latitude: 40.43 },
+  { name: 'Earhart Hall', longitude: -86.9239, latitude: 40.4267 },
+  { name: 'First Street Towers', longitude: -86.9248, latitude: 40.4276 },
+  { name: 'Frieda Parker Hall', longitude: -86.921, latitude: 40.4274 },
+  { name: 'Griffin Hall North', longitude: -86.9213, latitude: 40.4295 },
+  { name: 'Griffin Hall South', longitude: -86.923, latitude: 40.427 },
+  { name: 'Harrison Hall', longitude: -86.9255, latitude: 40.4255 },
+  { name: 'Hawkins Hall', longitude: -86.9137, latitude: 40.4233 },
+  { name: 'Hillenbrand Hall', longitude: -86.9273, latitude: 40.4267 },
+  { name: 'Honors College', longitude: -86.9196, latitude: 40.4271 },
+  { name: 'McCutcheon Hall', longitude: -86.9272, latitude: 40.4256 },
+  { name: 'Meredith Hall', longitude: -86.9213, latitude: 40.4263 },
+  { name: 'Meredith South', longitude: -86.9213, latitude: 40.4253 },
+  { name: 'Owen Hall', longitude: -86.9248, latitude: 40.4285 },
+  { name: 'Shreve Hall', longitude: -86.9238, latitude: 40.4256 },
+  { name: 'Tarkington Hall', longitude: -86.921, latitude: 40.4285 },
+  { name: 'Wiley Hall', longitude: -86.921, latitude: 40.4295 },
+  { name: 'Winifred Parker Hall', longitude: -86.921, latitude: 40.4265 },
   { name: 'PMU', longitude: -86.9109, latitude: 40.4247 },
 ];
 
@@ -47,6 +63,22 @@ async function insertSeedRow<T extends Record<string, unknown>>(
   }
 }
 
+async function renameLegacyEarhartNode() {
+  const { data: existing, error } = await supabase.from('campus_nodes').select('id, name');
+  if (error) throw error;
+
+  const earhart = (existing ?? []).find((row) => row.name.toLowerCase() === 'earhart');
+  const earhartHall = (existing ?? []).find((row) => row.name.toLowerCase() === 'earhart hall');
+  if (!earhart || earhartHall) return;
+
+  const { error: renameError } = await supabase
+    .from('campus_nodes')
+    .update({ name: 'Earhart Hall' })
+    .eq('id', earhart.id);
+  if (renameError) throw renameError;
+  console.log('[seed] renamed campus_nodes Earhart → Earhart Hall');
+}
+
 async function ensureNamedRows(
   table: 'restaurants' | 'campus_nodes',
   rows: Array<{ name: string; longitude: number; latitude: number }>,
@@ -59,15 +91,26 @@ async function ensureNamedRows(
   const ids: string[] = [];
 
   for (const row of rows) {
+    const location = toEwktPoint(row.longitude, row.latitude);
     const known = byName.get(row.name.toLowerCase());
+
     if (known) {
+      const { error: updateError } = await supabase
+        .from(table)
+        .update({ location, ...extras })
+        .eq('id', known);
+      if (updateError) {
+        console.log(`[seed] location update failed for ${table} "${row.name}"`, updateError);
+      } else {
+        console.log(`[seed] updated ${table} location`, { name: row.name, location });
+      }
       ids.push(known);
       continue;
     }
 
     const payload = {
       name: row.name,
-      location: toEwktPoint(row.longitude, row.latitude),
+      location,
       ...extras,
     };
 
@@ -129,14 +172,18 @@ async function deleteUserOrdersAndWalks(userId: string) {
 export async function seedDemoScenario() {
   const user = await requireUser();
 
+  await renameLegacyEarhartNode();
+
   const [restaurantIds, nodeIds] = await Promise.all([
     ensureNamedRows('restaurants', CAMPUS_RESTAURANTS, { is_active: true }),
     ensureNamedRows('campus_nodes', CAMPUS_NODES),
   ]);
 
   const restaurantId = restaurantIds[0];
-  const wileyId = nodeIds[0];
-  const earhartId = nodeIds[1] ?? nodeIds[0];
+  const wileyIndex = CAMPUS_NODES.findIndex((node) => node.name === 'Wiley Hall');
+  const earhartIndex = CAMPUS_NODES.findIndex((node) => node.name === 'Earhart Hall');
+  const wileyId = nodeIds[wileyIndex] ?? nodeIds[0];
+  const earhartId = nodeIds[earhartIndex] ?? nodeIds[0];
 
   const matchedAt = new Date(Date.now() - 45 * 60 * 1000).toISOString();
   const orderPayload = {

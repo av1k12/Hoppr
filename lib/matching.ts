@@ -2,16 +2,14 @@ import { supabase } from '@/lib/supabase';
 import { Order } from '@/types/database';
 
 export async function findPendingOrderForDropoff(
-  dropoffNodeId: string,
+  destinationNodeId: string,
+  detourToleranceMeters: number,
   excludeIds: string[] = []
 ): Promise<Order | null> {
-  const { data, error } = await supabase
-    .from('orders')
-    .select('*')
-    .eq('status', 'pending_match')
-    .eq('dropoff_node_id', dropoffNodeId)
-    .order('created_at', { ascending: true })
-    .limit(20);
+  const { data, error } = await supabase.rpc('find_orders_within_detour', {
+    p_destination_id: destinationNodeId,
+    p_detour_meters: detourToleranceMeters,
+  });
 
   if (error) throw error;
 

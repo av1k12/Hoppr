@@ -1,7 +1,9 @@
 import CachedImage from '@/components/CachedImage';
+import DormPicker from '@/components/DormPicker';
 import MapViewContainer from '@/components/MapViewContainer';
 import OrderTrackingSheet from '@/components/OrderTrackingSheet';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
+import RestaurantSearch from '@/components/RestaurantSearch';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -23,6 +25,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
+  Animated,
+  Dimensions,
+  Easing,
   Modal,
   Pressable,
   RefreshControl,
@@ -39,6 +44,7 @@ const BASE_DELIVERY_FEE_CENTS = 300;
 const PLATFORM_FEE_CENTS = 99;
 const DETOUR_FEE_CENTS = 0;
 const TOTAL_FEE_CENTS = BASE_DELIVERY_FEE_CENTS + PLATFORM_FEE_CENTS + DETOUR_FEE_CENTS;
+const CHECKOUT_SHEET_SLIDE_DISTANCE = Math.min(Dimensions.get('window').height * 0.55, 520);
 
 const TIP_PRESETS = [
   { key: '1', cents: 100, label: '$1.00' },
@@ -216,6 +222,7 @@ export default function RequesterScreen() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
+  const [checkoutPresented, setCheckoutPresented] = useState(false);
   const [pickupName, setPickupName] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('apple_pay');
   const [activeOrder, setActiveOrder] = useState<ActiveOrderView | null>(null);
@@ -228,7 +235,9 @@ export default function RequesterScreen() {
   const walkerPoint = useWalkerLiveLocation(activeOrder?.order.walker_id);
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
-  const dropoffTouchedRef = useRef(false);
+  const checkoutClosingRef = useRef(false);
+  const checkoutBackdropOpacity = useRef(new Animated.Value(0)).current;
+  const checkoutSheetY = useRef(new Animated.Value(CHECKOUT_SHEET_SLIDE_DISTANCE)).current;
   const [safetyVisible, setSafetyVisible] = useState(false);
   const [courierArrived, setCourierArrived] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -244,6 +253,58 @@ export default function RequesterScreen() {
   }, []);
 
   useEffect(() => {
+    if (checkoutVisible) {
+      checkoutClosingRef.current = false;
+      setCheckoutPresented(true);
+      checkoutBackdropOpacity.setValue(0);
+      checkoutSheetY.setValue(CHECKOUT_SHEET_SLIDE_DISTANCE);
+      Animated.parallel([
+        Animated.timing(checkoutBackdropOpacity, {
+          toValue: 1,
+          duration: 200,
+          easing: Easing.out(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(checkoutSheetY, {
+          toValue: 0,
+          duration: 280,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]).start();
+      return;
+    }
+
+    if (!checkoutPresented || checkoutClosingRef.current) return;
+
+    checkoutClosingRef.current = true;
+    Animated.parallel([
+      Animated.timing(checkoutBackdropOpacity, {
+        toValue: 0,
+        duration: 180,
+        easing: Easing.in(Easing.quad),
+        useNativeDriver: true,
+      }),
+      Animated.timing(checkoutSheetY, {
+        toValue: CHECKOUT_SHEET_SLIDE_DISTANCE,
+        duration: 240,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start(({ finished }) => {
+      if (finished) {
+        setCheckoutPresented(false);
+        checkoutClosingRef.current = false;
+      }
+    });
+  }, [checkoutVisible, checkoutPresented, checkoutBackdropOpacity, checkoutSheetY]);
+
+  function requestCheckoutClose() {
+    if (submitting || checkoutClosingRef.current) return;
+    setCheckoutVisible(false);
+  }
+
+  useEffect(() => {
     if (userId) return;
     setActiveOrder(null);
     setChatVisible(false);
@@ -254,7 +315,6 @@ export default function RequesterScreen() {
     setCancelling(false);
     setSelectedRestaurantId(null);
     setSelectedDropoffId(null);
-    dropoffTouchedRef.current = false;
     resetFeedbackForm();
   }, [userId]);
 
@@ -343,9 +403,7 @@ export default function RequesterScreen() {
   useFocusEffect(
     useCallback(() => {
       void fetchActiveOrder({ silent: true });
-      if (activeOrderRef.current || dropoffTouchedRef.current || nodes.length === 0) return;
-      applySavedDefaultDorm(nodes);
-    }, [nodes, fetchActiveOrder])
+    }, [fetchActiveOrder])
   );
 
   const handleOrderRealtime = useCallback(
@@ -473,40 +531,15 @@ export default function RequesterScreen() {
       setRestaurants(nextRestaurants);
       setNodes(nextNodes);
 
-      if (nextRestaurants.length > 0) {
-        setSelectedRestaurantId(nextRestaurants[0].id);
-      }
-      await applySavedDefaultDorm(nextNodes);
+      setSelectedRestaurantId((current) =>
+        current && nextRestaurants.some((r) => r.id === current) ? current : null
+      );
+      setSelectedDropoffId((current) =>
+        current && nextNodes.some((node) => node.id === current) ? current : null
+      );
     } catch (err: any) {
       Alert.alert('Error', 'Failed to load order options: ' + err.message);
     }
-  }
-
-  async function applySavedDefaultDorm(availableNodes: CampusNode[]) {
-    if (availableNodes.length === 0) {
-      setSelectedDropoffId(null);
-      return;
-    }
-
-    const { data: userData } = await supabase.auth.getUser();
-    if (!userData?.user) {
-      setSelectedDropoffId((current) => current ?? availableNodes[0].id);
-      return;
-    }
-
-    const { data } = await supabase
-      .from('profiles')
-      .select('default_dorm_id')
-      .eq('id', userData.user.id)
-      .maybeSingle();
-
-    const defaultDormId = data?.default_dorm_id ?? null;
-    if (defaultDormId && availableNodes.some((node) => node.id === defaultDormId)) {
-      setSelectedDropoffId(defaultDormId);
-      return;
-    }
-
-    setSelectedDropoffId((current) => current ?? availableNodes[0].id);
   }
 
   async function handleRefresh() {
@@ -983,153 +1016,19 @@ export default function RequesterScreen() {
       </Text>
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
-      <View style={styles.list}>
-        {restaurants.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.emptyText, { color: colors.muted }]}>
-              No active restaurants available right now.
-            </Text>
-          </View>
-        ) : (
-          restaurants.map((restaurant) => {
-            const isSelected = selectedRestaurantId === restaurant.id;
-            return (
-              <TouchableOpacity
-                key={restaurant.id}
-                onPress={() => {
-                  if (restaurant.id !== selectedRestaurantId) {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                  setSelectedRestaurantId(restaurant.id);
-                }}
-                activeOpacity={0.85}
-                style={[
-                  styles.selectRow,
-                  {
-                    backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
-                    borderColor: isSelected ? colors.selectedBg : colors.border,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.iconChip,
-                    {
-                      backgroundColor: isSelected
-                        ? 'rgba(255,255,255,0.22)'
-                        : colors.inputBg,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="fast-food-outline"
-                    size={18}
-                    color={isSelected ? colors.selectedText : colors.muted}
-                  />
-                </View>
-                <View style={styles.selectCopy}>
-                  <Text
-                    style={[
-                      styles.selectTitle,
-                      { color: isSelected ? colors.selectedText : colors.text },
-                    ]}
-                  >
-                    {restaurant.name}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.selectSubtitle,
-                      { color: isSelected ? colors.selectedText : '#6B7280' },
-                    ]}
-                  >
-                    Open now · campus pickup
-                  </Text>
-                </View>
-                <Ionicons
-                  name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={20}
-                  color={isSelected ? colors.selectedText : colors.hint}
-                />
-              </TouchableOpacity>
-            );
-          })
-        )}
-      </View>
+      <RestaurantSearch
+        restaurants={restaurants}
+        selectedId={selectedRestaurantId}
+        onSelect={setSelectedRestaurantId}
+      />
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff dorm</Text>
-      <View style={styles.list}>
-        {nodes.length === 0 ? (
-          <View style={[styles.emptyCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-            <Text style={[styles.emptyText, { color: colors.muted }]}>
-              No campus locations available right now.
-            </Text>
-          </View>
-        ) : (
-          nodes.map((node) => {
-            const isSelected = selectedDropoffId === node.id;
-            return (
-              <TouchableOpacity
-                key={node.id}
-                onPress={() => {
-                  if (node.id !== selectedDropoffId) {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                  dropoffTouchedRef.current = true;
-                  setSelectedDropoffId(node.id);
-                }}
-                activeOpacity={0.85}
-                style={[
-                  styles.selectRow,
-                  {
-                    backgroundColor: isSelected ? colors.selectedBg : '#FFFFFF',
-                    borderColor: isSelected ? colors.selectedBg : colors.border,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.iconChip,
-                    {
-                      backgroundColor: isSelected
-                        ? 'rgba(255,255,255,0.22)'
-                        : colors.inputBg,
-                    },
-                  ]}
-                >
-                  <Ionicons
-                    name="home-outline"
-                    size={18}
-                    color={isSelected ? colors.selectedText : colors.muted}
-                  />
-                </View>
-                <View style={styles.selectCopy}>
-                  <Text
-                    style={[
-                      styles.selectTitle,
-                      { color: isSelected ? colors.selectedText : colors.text },
-                    ]}
-                  >
-                    {node.name}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.selectSubtitle,
-                      { color: isSelected ? colors.selectedText : colors.muted },
-                    ]}
-                  >
-                    Residence dropoff
-                  </Text>
-                </View>
-                <Ionicons
-                  name={isSelected ? 'checkmark-circle' : 'ellipse-outline'}
-                  size={20}
-                  color={isSelected ? colors.selectedText : colors.hint}
-                />
-              </TouchableOpacity>
-            );
-          })
-        )}
-      </View>
+      <DormPicker
+        nodes={nodes}
+        selectedId={selectedDropoffId}
+        onSelect={setSelectedDropoffId}
+        subtitle="Residence dropoff"
+      />
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Pickup name</Text>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
@@ -1190,31 +1089,36 @@ export default function RequesterScreen() {
       </TouchableOpacity>
 
       <Modal
-        visible={checkoutVisible}
+        visible={checkoutPresented}
         transparent
-        animationType="slide"
-        onRequestClose={() => !submitting && setCheckoutVisible(false)}
+        animationType="none"
+        onRequestClose={requestCheckoutClose}
       >
-        <View style={styles.sheetRoot}>
-          <Pressable
-            style={styles.sheetBackdrop}
-            onPress={() => !submitting && setCheckoutVisible(false)}
-          />
-          <View
-            style={[
-              styles.sheet,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                paddingBottom: insets.bottom + 16,
-              },
-            ]}
+        <View style={styles.checkoutRoot}>
+          <Animated.View
+            style={[styles.checkoutBackdropLayer, { opacity: checkoutBackdropOpacity }]}
+            pointerEvents="auto"
           >
+            <Pressable style={styles.checkoutBackdropFill} onPress={requestCheckoutClose} />
+          </Animated.View>
+
+          <View style={styles.sheetRoot} pointerEvents="box-none">
+            <Animated.View
+              style={[
+                styles.sheet,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  paddingBottom: insets.bottom + 16,
+                  transform: [{ translateY: checkoutSheetY }],
+                },
+              ]}
+            >
             <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Checkout</Text>
               <TouchableOpacity
-                onPress={() => !submitting && setCheckoutVisible(false)}
+                onPress={requestCheckoutClose}
                 disabled={submitting}
                 hitSlop={12}
               >
@@ -1342,6 +1246,7 @@ export default function RequesterScreen() {
                 </Text>
               )}
             </TouchableOpacity>
+            </Animated.View>
           </View>
         </View>
       </Modal>
@@ -1612,13 +1517,19 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 16,
   },
+  checkoutRoot: {
+    flex: 1,
+  },
+  checkoutBackdropLayer: {
+    ...StyleSheet.absoluteFill,
+  },
+  checkoutBackdropFill: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
   sheetRoot: {
     flex: 1,
     justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   sheet: {
     borderTopLeftRadius: 28,

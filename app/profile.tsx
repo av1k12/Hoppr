@@ -1,3 +1,4 @@
+import DormPicker from '@/components/DormPicker';
 import {
   BASE_EARNING_CENTS,
   EarningsEmptyState,
@@ -516,39 +517,14 @@ export default function ProfileScreen() {
             />
             {dormOpen ? (
               <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
-                {nodes.length === 0 ? (
-                  <Text style={[styles.expandValue, { color: colors.muted }]}>
-                    No campus locations available right now.
-                  </Text>
-                ) : (
-                  nodes.map((node, index) => {
-                    const selected = profile?.default_dorm_id === node.id;
-                    return (
-                      <TouchableOpacity
-                        key={node.id}
-                        onPress={() => handleSelectDorm(node.id)}
-                        disabled={savingDorm}
-                        activeOpacity={0.7}
-                        style={[
-                          styles.dormRow,
-                          index < nodes.length - 1 && {
-                            borderBottomWidth: StyleSheet.hairlineWidth,
-                            borderBottomColor: colors.border,
-                          },
-                        ]}
-                      >
-                        <Text style={[styles.expandValue, { color: colors.text, marginBottom: 0 }]}>
-                          {node.name}
-                        </Text>
-                        <Ionicons
-                          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                          size={20}
-                          color={selected ? colors.accent : colors.hint}
-                        />
-                      </TouchableOpacity>
-                    );
-                  })
-                )}
+                <DormPicker
+                  nodes={nodes}
+                  selectedId={profile?.default_dorm_id ?? null}
+                  onSelect={(nodeId) => {
+                    if (!savingDorm) void handleSelectDorm(nodeId);
+                  }}
+                  subtitle="Default dropoff"
+                />
               </View>
             ) : null}
           </SettingsGroup>
