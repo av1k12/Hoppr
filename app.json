@@ -70,7 +70,8 @@
           "enableGooglePay": false
         }
       ],
-      "expo-image"
+      "expo-image",
+      "expo-asset"
     ],
     "experiments": {
       "typedRoutes": true

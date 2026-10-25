@@ -220,7 +220,7 @@ export default function ProfileScreen() {
     setNameEditVisible(true);
   }
 
-  async function handleSelectDorm(nodeId: string) {
+  async function handleSelectDorm(nodeId: string | null) {
     const { data: userData } = await supabase.auth.getUser();
     if (!userData?.user) {
       Alert.alert('Authentication', 'Sign in is required to save a default dorm.');
@@ -242,7 +242,7 @@ export default function ProfileScreen() {
 
       if (error) throw error;
       if (data) setProfile(data as Profile);
-      setDormOpen(false);
+      if (nodeId) setDormOpen(false);
     } catch (err: any) {
       setProfile(previous);
       Alert.alert('Error', err.message || 'Failed to save your default dorm.');
@@ -523,7 +523,6 @@ export default function ProfileScreen() {
                   onSelect={(nodeId) => {
                     if (!savingDorm) void handleSelectDorm(nodeId);
                   }}
-                  subtitle="Default dropoff"
                 />
               </View>
             ) : null}

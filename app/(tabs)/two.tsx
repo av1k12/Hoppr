@@ -1011,10 +1011,6 @@ export default function RequesterScreen() {
       alwaysBounceVertical
       refreshControl={refreshControl}
     >
-      <Text style={[styles.subtitle, { color: colors.muted }]}>
-        Pick a kitchen and a dorm. We’ll match a Hopper already walking that way.
-      </Text>
-
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
       <RestaurantSearch
         restaurants={restaurants}
@@ -1027,7 +1023,6 @@ export default function RequesterScreen() {
         nodes={nodes}
         selectedId={selectedDropoffId}
         onSelect={setSelectedDropoffId}
-        subtitle="Residence dropoff"
       />
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Pickup name</Text>
@@ -1266,7 +1261,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 4,
-    paddingBottom: 8,
+    paddingBottom: 16,
     gap: 12,
     backgroundColor: '#FFFFFF',
   },

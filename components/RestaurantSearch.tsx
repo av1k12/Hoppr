@@ -15,7 +15,7 @@ import {
 type RestaurantSearchProps = {
   restaurants: Restaurant[];
   selectedId: string | null;
-  onSelect: (restaurantId: string) => void;
+  onSelect: (restaurantId: string | null) => void;
 };
 
 export default function RestaurantSearch({
@@ -26,7 +26,6 @@ export default function RestaurantSearch({
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
 
   const selected = useMemo(
     () => restaurants.find((r) => r.id === selectedId) ?? null,
@@ -42,7 +41,14 @@ export default function RestaurantSearch({
       .slice(0, 8);
   }, [restaurants, query]);
 
-  const showResults = focused && query.trim().length > 0;
+  const showResults = query.trim().length > 0;
+
+  function handlePick(restaurant: Restaurant) {
+    const nextId = selectedId === restaurant.id ? null : restaurant.id;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onSelect(nextId);
+    setQuery(nextId ? restaurant.name : query);
+  }
 
   return (
     <View style={styles.wrap}>
@@ -56,11 +62,6 @@ export default function RestaurantSearch({
         <TextInput
           value={query}
           onChangeText={setQuery}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            // Delay so a tap on a result can register before hiding.
-            setTimeout(() => setFocused(false), 180);
-          }}
           placeholder="Search restaurants"
           placeholderTextColor={colors.hint}
           autoCapitalize="words"
@@ -83,14 +84,7 @@ export default function RestaurantSearch({
                 name={restaurant.name}
                 selected={selectedId === restaurant.id}
                 colors={colors}
-                onPress={() => {
-                  if (restaurant.id !== selectedId) {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                  onSelect(restaurant.id);
-                  setQuery(restaurant.name);
-                  setFocused(false);
-                }}
+                onPress={() => handlePick(restaurant)}
               />
             ))
           )}
@@ -98,7 +92,13 @@ export default function RestaurantSearch({
       ) : null}
 
       {!showResults && selected ? (
-        <View
+        <TouchableOpacity
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            onSelect(null);
+            setQuery(selected.name);
+          }}
+          activeOpacity={0.85}
           style={[
             styles.selectedRow,
             { backgroundColor: colors.selectedBg, borderColor: colors.selectedBg },
@@ -107,16 +107,11 @@ export default function RestaurantSearch({
           <View style={[styles.iconChip, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
             <Ionicons name="fast-food-outline" size={18} color={colors.selectedText} />
           </View>
-          <View style={styles.selectCopy}>
-            <Text style={[styles.selectTitle, { color: colors.selectedText }]} numberOfLines={1}>
-              {selected.name}
-            </Text>
-            <Text style={[styles.selectSubtitle, { color: colors.selectedText }]}>
-              Open now · campus pickup
-            </Text>
-          </View>
+          <Text style={[styles.selectTitle, { color: colors.selectedText, flex: 1 }]} numberOfLines={1}>
+            {selected.name}
+          </Text>
           <Ionicons name="checkmark-circle" size={20} color={colors.selectedText} />
-        </View>
+        </TouchableOpacity>
       ) : null}
 
       {restaurants.length === 0 ? (
@@ -162,6 +157,9 @@ function ResultRow({
       >
         {name}
       </Text>
+      {selected ? (
+        <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -184,6 +182,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     paddingVertical: 0,
+    letterSpacing: 0,
   },
   results: {
     marginTop: 8,
@@ -221,18 +220,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  selectCopy: {
-    flex: 1,
-    gap: 2,
-  },
   selectTitle: {
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: -0.2,
-  },
-  selectSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
   },
   emptyText: {
     fontSize: 14,

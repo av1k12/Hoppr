@@ -1264,10 +1264,6 @@ export default function WalkerScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        <Text style={[styles.subtitle, { color: colors.muted }]}>
-          Share where you’re headed. Pending drops to that dorm will appear for you to accept or decline.
-        </Text>
-
         {isVerified && liveWalk && !activeDelivery ? (
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.liveHeader}>
@@ -1346,7 +1342,6 @@ export default function WalkerScreen() {
               nodes={nodes}
               selectedId={selectedNodeId}
               onSelect={setSelectedNodeId}
-              subtitle="Campus dropoff node"
             />
 
             <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
@@ -1433,7 +1428,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 20,
     paddingTop: 4,
-    paddingBottom: 8,
+    paddingBottom: 16,
     gap: 12,
     backgroundColor: '#FFFFFF',
   },

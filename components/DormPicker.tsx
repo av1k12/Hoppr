@@ -15,8 +15,7 @@ import {
 type DormPickerProps = {
   nodes: CampusNode[];
   selectedId: string | null;
-  onSelect: (nodeId: string) => void;
-  subtitle?: string;
+  onSelect: (nodeId: string | null) => void;
   emptyMessage?: string;
   placeholder?: string;
 };
@@ -25,14 +24,12 @@ export default function DormPicker({
   nodes,
   selectedId,
   onSelect,
-  subtitle = 'Campus dropoff node',
   emptyMessage = 'No campus locations available right now.',
   placeholder = 'Search dorms',
 }: DormPickerProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const [query, setQuery] = useState('');
-  const [focused, setFocused] = useState(false);
 
   const selected = useMemo(
     () => nodes.find((node) => node.id === selectedId) ?? null,
@@ -48,7 +45,14 @@ export default function DormPicker({
       .slice(0, 8);
   }, [nodes, query]);
 
-  const showResults = focused && query.trim().length > 0;
+  const showResults = query.trim().length > 0;
+
+  function handlePick(node: CampusNode) {
+    const nextId = selectedId === node.id ? null : node.id;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    onSelect(nextId);
+    setQuery(nextId ? node.name : query);
+  }
 
   return (
     <View style={styles.wrap}>
@@ -62,10 +66,6 @@ export default function DormPicker({
         <TextInput
           value={query}
           onChangeText={setQuery}
-          onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setTimeout(() => setFocused(false), 180);
-          }}
           placeholder={placeholder}
           placeholderTextColor={colors.hint}
           autoCapitalize="words"
@@ -88,14 +88,7 @@ export default function DormPicker({
                 name={node.name}
                 selected={selectedId === node.id}
                 colors={colors}
-                onPress={() => {
-                  if (node.id !== selectedId) {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                  onSelect(node.id);
-                  setQuery(node.name);
-                  setFocused(false);
-                }}
+                onPress={() => handlePick(node)}
               />
             ))
           )}
@@ -103,7 +96,13 @@ export default function DormPicker({
       ) : null}
 
       {!showResults && selected ? (
-        <View
+        <TouchableOpacity
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            onSelect(null);
+            setQuery(selected.name);
+          }}
+          activeOpacity={0.85}
           style={[
             styles.selectedRow,
             { backgroundColor: colors.selectedBg, borderColor: colors.selectedBg },
@@ -112,16 +111,11 @@ export default function DormPicker({
           <View style={[styles.iconChip, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
             <Ionicons name="home-outline" size={18} color={colors.selectedText} />
           </View>
-          <View style={styles.selectCopy}>
-            <Text style={[styles.selectTitle, { color: colors.selectedText }]} numberOfLines={1}>
-              {selected.name}
-            </Text>
-            <Text style={[styles.selectSubtitle, { color: colors.selectedText }]} numberOfLines={1}>
-              {subtitle}
-            </Text>
-          </View>
+          <Text style={[styles.selectTitle, { color: colors.selectedText, flex: 1 }]} numberOfLines={1}>
+            {selected.name}
+          </Text>
           <Ionicons name="checkmark-circle" size={20} color={colors.selectedText} />
-        </View>
+        </TouchableOpacity>
       ) : null}
 
       {nodes.length === 0 ? (
@@ -167,6 +161,9 @@ function ResultRow({
       >
         {name}
       </Text>
+      {selected ? (
+        <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+      ) : null}
     </TouchableOpacity>
   );
 }
@@ -189,6 +186,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '500',
     paddingVertical: 0,
+    letterSpacing: 0,
   },
   results: {
     marginTop: 8,
@@ -226,18 +224,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  selectCopy: {
-    flex: 1,
-    gap: 2,
-  },
   selectTitle: {
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: -0.2,
-  },
-  selectSubtitle: {
-    fontSize: 13,
-    fontWeight: '500',
   },
   emptyText: {
     fontSize: 14,
