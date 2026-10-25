@@ -78,7 +78,7 @@ export default function CourierDeliveryPanel({
         style={styles.scroll}
         contentContainerStyle={[
           styles.content,
-          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 120 },
+          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 },
         ]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
@@ -255,26 +255,15 @@ export default function CourierDeliveryPanel({
             </>
           ) : null}
         </View>
-      </ScrollView>
 
-      {phase === 'on_the_way' ? (
-        <View
-          style={[
-            styles.pinnedBar,
-            {
-              backgroundColor: colors.background,
-              borderTopColor: colors.border,
-              paddingBottom: Math.max(insets.bottom, 12) + 72,
-            },
-          ]}
-        >
+        {phase === 'on_the_way' ? (
           <TouchableOpacity
             onPress={onArriveAtDorm}
             disabled={updatingOrder || !isConnected}
             activeOpacity={0.85}
             style={[
               styles.primaryBtn,
-              styles.pinnedBtn,
+              styles.arriveBtn,
               { backgroundColor: colors.buttonBg },
               (updatingOrder || !isConnected) && styles.disabled,
             ]}
@@ -287,8 +276,8 @@ export default function CourierDeliveryPanel({
               </Text>
             )}
           </TouchableOpacity>
-        </View>
-      ) : null}
+        ) : null}
+      </ScrollView>
     </View>
   );
 }
@@ -401,17 +390,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.2,
   },
-  pinnedBar: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
-  },
-  pinnedBtn: {
-    marginTop: 0,
+  arriveBtn: {
+    marginTop: 32,
   },
   quietLink: {
     alignItems: 'center',

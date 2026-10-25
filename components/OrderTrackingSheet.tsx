@@ -17,6 +17,7 @@ const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'pending_match', label: 'Placed' },
   { key: 'matched', label: 'Matched' },
   { key: 'picked_up', label: 'En route' },
+  { key: 'arrived', label: 'Arrived' },
   { key: 'delivered', label: 'Done' },
 ];
 
@@ -103,8 +104,8 @@ export default function OrderTrackingSheet({
   const insets = useSafeAreaInsets();
   const snapPoints = useMemo(() => ['32%', '58%'], []);
   const title =
-    orderStatus === 'pending_match'
-      ? `Heading to ${dropoffName}`
+    orderStatus === 'arrived'
+      ? `Arrived at ${dropoffName}`
       : orderStatus === 'picked_up'
         ? `Delivering to ${dropoffName}`
         : `Heading to ${dropoffName}`;
@@ -183,8 +184,8 @@ export default function OrderTrackingSheet({
             activeOpacity={0.85}
             style={[styles.actionChip, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
           >
-            <Ionicons name="shield-checkmark-outline" size={18} color={colors.text} />
-            <Text style={[styles.actionChipText, { color: colors.text }]}>Safety</Text>
+            <Ionicons name="help-buoy-outline" size={18} color={colors.text} />
+            <Text style={[styles.actionChipText, { color: colors.text }]}>Help</Text>
           </TouchableOpacity>
         </View>
 

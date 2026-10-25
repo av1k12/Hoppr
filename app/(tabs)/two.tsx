@@ -9,6 +9,11 @@ import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
 import { parseGeoPoint } from '@/lib/geo';
 import { alertIfOffline } from '@/lib/network';
+import {
+  configureOrderNotifications,
+  ensureNotificationPermissions,
+  notifyOrderStatusChange,
+} from '@/lib/orderNotifications';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
@@ -40,10 +45,12 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const BASE_DELIVERY_FEE_CENTS = 300;
+const BASE_DELIVERY_FEE_CENTS = 249;
 const PLATFORM_FEE_CENTS = 99;
 const DETOUR_FEE_CENTS = 0;
 const TOTAL_FEE_CENTS = BASE_DELIVERY_FEE_CENTS + PLATFORM_FEE_CENTS + DETOUR_FEE_CENTS;
+
+configureOrderNotifications();
 const CHECKOUT_SHEET_SLIDE_DISTANCE = Math.min(Dimensions.get('window').height * 0.55, 520);
 
 const TIP_PRESETS = [
@@ -64,13 +71,19 @@ function parseTipCents(text: string): number | null {
   return Math.min(MAX_CUSTOM_TIP_CENTS, Math.round(dollars * 100));
 }
 
-const ACTIVE_ORDER_STATUSES: OrderStatus[] = ['pending_match', 'matched', 'picked_up'];
+const ACTIVE_ORDER_STATUSES: OrderStatus[] = [
+  'pending_match',
+  'matched',
+  'picked_up',
+  'arrived',
+];
 
 const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'pending_match', label: 'Placed' },
   { key: 'matched', label: 'Matched' },
-  { key: 'picked_up', label: 'On the way' },
-  { key: 'delivered', label: 'Delivered' },
+  { key: 'picked_up', label: 'En route' },
+  { key: 'arrived', label: 'Arrived' },
+  { key: 'delivered', label: 'Done' },
 ];
 
 const DORM_ARRIVAL_MESSAGE = "I've arrived at the dorm. Please share your 4-digit PIN.";
@@ -92,7 +105,9 @@ function statusMeta(status: OrderStatus) {
     case 'matched':
       return { label: 'Courier matched', tone: 'info' as const };
     case 'picked_up':
-      return { label: 'On the way', tone: 'info' as const };
+      return { label: 'En route', tone: 'info' as const };
+    case 'arrived':
+      return { label: 'Arrived', tone: 'warning' as const };
     case 'delivered':
       return { label: 'Delivered', tone: 'success' as const };
     default:
@@ -108,6 +123,8 @@ function requesterStatusCopy(status: OrderStatus) {
       return 'A Hopper is heading to pickup. They’ll claim the bag under your pickup name.';
     case 'picked_up':
       return 'Your food is on the way. You’ll share a 4-digit PIN when they arrive.';
+    case 'arrived':
+      return 'Your Hopper is at the dorm. Share the 4-digit handoff PIN now.';
     default:
       return 'Tracking updates live.';
   }
@@ -253,6 +270,11 @@ export default function RequesterScreen() {
   }, []);
 
   useEffect(() => {
+    if (!activeOrder) return;
+    void ensureNotificationPermissions();
+  }, [activeOrder?.order.id]);
+
+  useEffect(() => {
     if (checkoutVisible) {
       checkoutClosingRef.current = false;
       setCheckoutPresented(true);
@@ -344,6 +366,7 @@ export default function RequesterScreen() {
       next.status !== 'pending_match' &&
       next.status !== 'matched' &&
       next.status !== 'picked_up' &&
+      next.status !== 'arrived' &&
       next.status !== 'delivered'
     ) {
       return;
@@ -352,15 +375,27 @@ export default function RequesterScreen() {
     const previousStatus = sameOrder && current ? current.order.status : undefined;
     const becameMatched = next.status === 'matched' && previousStatus !== 'matched';
     const becamePickedUp = next.status === 'picked_up' && previousStatus !== 'picked_up';
+    const becameArrived = next.status === 'arrived' && previousStatus !== 'arrived';
     const becameDelivered = next.status === 'delivered' && previousStatus !== 'delivered';
-    if (becamePickedUp) {
+    if (becamePickedUp || becameArrived) {
       playAlertSound();
     }
     if (becameDelivered) {
       playCompleteSound();
     }
-    if (becameMatched || becamePickedUp || becameDelivered) {
+    if (becameMatched || becamePickedUp || becameArrived || becameDelivered) {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    }
+    if (becameArrived) {
+      setCourierArrived(true);
+    }
+
+    if (previousStatus !== next.status) {
+      void notifyOrderStatusChange(
+        previousStatus,
+        next.status,
+        useAppStore.getState().pushNotificationsEnabled
+      );
     }
 
     if (sameOrder) {
@@ -451,9 +486,16 @@ export default function RequesterScreen() {
   }, [activeOrder?.order.id, activeOrder?.order.status, fetchActiveOrder]);
 
   useEffect(() => {
-    const orderId = activeOrder?.order.id;
-    if (!orderId || activeOrder.order.status !== 'picked_up') {
-      if (activeOrder?.order.status !== 'picked_up') {
+    const orderId = activeOrder?.order?.id;
+    const status = activeOrder?.order?.status;
+
+    if (status === 'arrived') {
+      setCourierArrived(true);
+      return;
+    }
+
+    if (!orderId || status !== 'picked_up') {
+      if (status !== 'picked_up' && status !== 'arrived') {
         setCourierArrived(false);
       }
       return;
@@ -502,7 +544,7 @@ export default function RequesterScreen() {
       cancelled = true;
       removeRealtimeChannel(channel);
     };
-  }, [activeOrder?.order.id, activeOrder?.order.status, realtimeEpoch]);
+  }, [activeOrder?.order?.id, activeOrder?.order?.status, realtimeEpoch]);
 
   async function bootstrap() {
     try {
@@ -694,12 +736,13 @@ export default function RequesterScreen() {
   function handleCancelRequest() {
     if (!activeOrder || cancelling) return;
 
-    const pickedUp = activeOrder.order.status === 'picked_up';
-    const copy = pickedUp
+    const inTransit =
+      activeOrder.order.status === 'picked_up' || activeOrder.order.status === 'arrived';
+    const copy = inTransit
       ? 'Your Hopper already picked up the food. If you cancel now, you will not get a refund.'
       : 'This cancels the delivery. You can place a new order anytime.';
 
-    Alert.alert(pickedUp ? 'Cancel without a refund?' : 'Cancel this order?', copy, [
+    Alert.alert(inTransit ? 'Cancel without a refund?' : 'Cancel this order?', copy, [
       { text: 'Keep order', style: 'cancel' },
       {
         text: 'Cancel order',
@@ -718,7 +761,7 @@ export default function RequesterScreen() {
         .from('orders')
         .update({ status: 'cancelled' })
         .eq('id', activeOrder.order.id)
-        .in('status', ['pending_match', 'matched', 'picked_up'])
+        .in('status', ['pending_match', 'matched', 'picked_up', 'arrived'])
         .select('id')
         .maybeSingle();
 
@@ -760,8 +803,10 @@ export default function RequesterScreen() {
   );
   const waitingForWalkerGps =
     Boolean(activeOrder?.order.walker_id) &&
-    (activeOrder?.order.status === 'matched' || activeOrder?.order.status === 'picked_up') &&
-    !walkerPoint;
+    (activeOrder?.order.status === 'matched' ||
+      activeOrder?.order.status === 'picked_up' ||
+      activeOrder?.order.status === 'arrived') &&
+      !walkerPoint;
   if (loading) {
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
@@ -942,10 +987,15 @@ export default function RequesterScreen() {
 
   if (activeOrder) {
     const statusCopy =
-      courierArrived && activeOrder.order.status === 'picked_up'
-        ? 'Your Hopper is at the dorm. Share the 4-digit handoff PIN now.'
+      activeOrder.order.status === 'arrived' ||
+      (courierArrived && activeOrder.order.status === 'picked_up')
+        ? requesterStatusCopy('arrived')
         : requesterStatusCopy(activeOrder.order.status);
     const pickupName = activeOrder.order.pickup_name?.trim() || 'Not provided';
+    const showPickupCode =
+      activeOrder.order.status === 'matched' ||
+      activeOrder.order.status === 'picked_up' ||
+      activeOrder.order.status === 'arrived';
 
     return (
       <>
@@ -966,13 +1016,13 @@ export default function RequesterScreen() {
             dropoffName={activeOrder.dropoffName}
             restaurantName={activeOrder.restaurantName}
             pickupName={pickupName}
-            orderStatus={activeOrder.order.status}
-            statusCopy={statusCopy}
-            pickupCode={
-              activeOrder.order.status === 'matched' || activeOrder.order.status === 'picked_up'
-                ? activeOrder.order.pickup_code
-                : null
+            orderStatus={
+              courierArrived && activeOrder.order.status === 'picked_up'
+                ? 'arrived'
+                : activeOrder.order.status
             }
+            statusCopy={statusCopy}
+            pickupCode={showPickupCode ? activeOrder.order.pickup_code : null}
             isPendingMatch={activeOrder.order.status === 'pending_match'}
             waitingForWalkerGps={waitingForWalkerGps}
             cancelling={cancelling}
@@ -988,6 +1038,7 @@ export default function RequesterScreen() {
         />
         <SafetySheetModal
           visible={safetyVisible}
+          role="requester"
           orderId={activeOrder.order.id}
           onClose={() => setSafetyVisible(false)}
         />

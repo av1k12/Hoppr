@@ -2,6 +2,7 @@ export type OrderStatus =
   | 'pending_match'
   | 'matched'
   | 'picked_up'
+  | 'arrived'
   | 'delivered'
   | 'cancelled';
 

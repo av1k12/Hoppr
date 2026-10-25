@@ -76,7 +76,7 @@ function formatCountdown(ms: number) {
   return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
-const ACTIVE_ORDER_STATUSES: OrderStatus[] = ['matched', 'picked_up'];
+const ACTIVE_ORDER_STATUSES: OrderStatus[] = ['matched', 'picked_up', 'arrived'];
 
 const DORM_ARRIVAL_MESSAGE = "I've arrived at the dorm. Please share your 4-digit PIN.";
 
@@ -85,11 +85,11 @@ function orderPickupName(order: Order) {
   return name && name.length > 0 ? name : 'the requester';
 }
 
-function deliverySubtitle(status: OrderStatus, atDorm: boolean) {
+function deliverySubtitle(status: OrderStatus) {
   if (status === 'matched') {
     return 'Find the bag labeled with this pickup name, then confirm you have the food.';
   }
-  if (status === 'picked_up' && atDorm) {
+  if (status === 'arrived') {
     return 'Enter the requester’s 4-digit PIN to complete the handoff.';
   }
   if (status === 'picked_up') {
@@ -188,6 +188,11 @@ export default function WalkerScreen() {
   }, [activeDelivery?.order.id]);
 
   useEffect(() => {
+    if (activeDelivery?.order.status === 'arrived') {
+      setArrivedAtDorm(true);
+      return;
+    }
+
     const orderId = activeDelivery?.order.id;
     if (!orderId || activeDelivery.order.status !== 'picked_up') return;
 
@@ -238,7 +243,8 @@ export default function WalkerScreen() {
 
   const isLiveDelivery =
     activeDelivery?.order.status === 'matched' ||
-    activeDelivery?.order.status === 'picked_up';
+    activeDelivery?.order.status === 'picked_up' ||
+    activeDelivery?.order.status === 'arrived';
 
   useEffect(() => {
     if (liveWalk?.id) trackingWalkIdRef.current = liveWalk.id;
@@ -1014,21 +1020,35 @@ export default function WalkerScreen() {
         return;
       }
 
-      const { error } = await supabase.from('order_messages').insert({
+      const { data: arrivedOrder, error: statusError } = await supabase
+        .from('orders')
+        .update({ status: 'arrived' })
+        .eq('id', activeDelivery.order.id)
+        .eq('status', 'picked_up')
+        .select('*')
+        .maybeSingle();
+
+      if (statusError) throw statusError;
+      if (!arrivedOrder) {
+        throw new Error('Could not mark arrival. Refresh and try again.');
+      }
+
+      const { error: messageError } = await supabase.from('order_messages').insert({
         order_id: activeDelivery.order.id,
         sender_id: userData.user.id,
         body: DORM_ARRIVAL_MESSAGE,
         content: DORM_ARRIVAL_MESSAGE,
       });
 
+      setActiveDelivery(await hydrateDelivery(arrivedOrder as Order));
       setArrivedAtDorm(true);
       playAlertSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
 
-      if (error) {
+      if (messageError) {
         Alert.alert(
           'You’re marked as arrived',
-          'The requester may not have been notified. Ask them for the 4-digit PIN at the door.'
+          'The requester may not have gotten a chat ping. Ask them for the 4-digit PIN at the door.'
         );
       }
     } catch (err: any) {
@@ -1041,7 +1061,11 @@ export default function WalkerScreen() {
   async function handleCompleteDelivery() {
     if (alertIfOffline(isConnected)) return;
     if (!activeDelivery) return;
-    if (activeDelivery.order.status !== 'picked_up' || !arrivedAtDorm) {
+    if (activeDelivery.order.status !== 'arrived' && activeDelivery.order.status !== 'picked_up') {
+      Alert.alert('Arrive first', 'Mark that you’ve arrived at the dorm before completing the handoff.');
+      return;
+    }
+    if (activeDelivery.order.status === 'picked_up' && !arrivedAtDorm) {
       Alert.alert('Arrive first', 'Mark that you’ve arrived at the dorm before completing the handoff.');
       return;
     }
@@ -1067,14 +1091,19 @@ export default function WalkerScreen() {
         return;
       }
 
-      const { error: orderError } = await supabase
+      const { data: deliveredOrder, error: orderError } = await supabase
         .from('orders')
         .update({ status: 'delivered' })
         .eq('id', activeDelivery.order.id)
-        .eq('status', 'picked_up')
-        .eq('pickup_code', entered);
+        .in('status', ['arrived', 'picked_up'])
+        .eq('pickup_code', entered)
+        .select('id')
+        .maybeSingle();
 
       if (orderError) throw orderError;
+      if (!deliveredOrder) {
+        throw new Error('Could not complete delivery. Refresh and try again.');
+      }
 
       const { error: walkError } = await supabase
         .from('active_walks')
@@ -1109,7 +1138,10 @@ export default function WalkerScreen() {
     Boolean(pickupPhotoUri) && !updatingOrder && isConnected && profile?.is_verified === true;
   const canCompleteDelivery = pickupInput.length === 4 && !updatingOrder && isConnected;
   const isMatched = activeDelivery?.order.status === 'matched';
-  const isOnTheWay = activeDelivery?.order.status === 'picked_up' && !arrivedAtDorm;
+  const isOnTheWay = activeDelivery?.order.status === 'picked_up';
+  const isArrived =
+    activeDelivery?.order.status === 'arrived' ||
+    (activeDelivery?.order.status === 'picked_up' && arrivedAtDorm);
   const contentStyle = [
     styles.content,
     { paddingTop: 8, paddingBottom: 28 },
@@ -1202,7 +1234,7 @@ export default function WalkerScreen() {
   }
 
   if (activeDelivery) {
-    const phase = isMatched ? 'matched' : isOnTheWay ? 'on_the_way' : 'arrived';
+    const phase = isMatched ? 'matched' : isArrived ? 'arrived' : isOnTheWay ? 'on_the_way' : 'arrived';
     return (
       <>
         <CourierDeliveryPanel
@@ -1212,7 +1244,7 @@ export default function WalkerScreen() {
           pickupLocation={activeDelivery.pickupLocation}
           dropoffDestination={activeDelivery.dropoffDestination}
           pickupName={orderPickupName(activeDelivery.order)}
-          statusCopy={deliverySubtitle(activeDelivery.order.status, arrivedAtDorm)}
+          statusCopy={deliverySubtitle(activeDelivery.order.status)}
           pickupPhotoUri={pickupPhotoUri}
           photoError={photoError}
           pickupInput={pickupInput}
@@ -1241,8 +1273,14 @@ export default function WalkerScreen() {
         />
         <SafetySheetModal
           visible={safetyVisible}
+          role="courier"
           orderId={activeDelivery.order.id}
           onClose={() => setSafetyVisible(false)}
+          onDeliveryCompleted={() => {
+            clearActiveDeliveryLocal();
+            setLiveWalk(null);
+            setWalkRemainingMs(0);
+          }}
         />
       </>
     );
@@ -1410,6 +1448,7 @@ export default function WalkerScreen() {
       />
       <SafetySheetModal
         visible={safetyVisible}
+        role="courier"
         orderId={null}
         onClose={() => setSafetyVisible(false)}
       />

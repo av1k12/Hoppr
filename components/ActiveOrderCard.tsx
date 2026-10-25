@@ -13,8 +13,9 @@ type BadgeTone = 'info' | 'warning' | 'success';
 const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'pending_match', label: 'Placed' },
   { key: 'matched', label: 'Matched' },
-  { key: 'picked_up', label: 'On the way' },
-  { key: 'delivered', label: 'Delivered' },
+  { key: 'picked_up', label: 'En route' },
+  { key: 'arrived', label: 'Arrived' },
+  { key: 'delivered', label: 'Done' },
 ];
 
 function timelineIndex(status: OrderStatus) {
@@ -157,7 +158,7 @@ function ActiveOrderCardView({
     <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
       <View style={styles.safetyHeader}>
         <StatusBadge label={statusLabel} tone={statusTone} colors={colors} />
-        <SafetyHeaderButton onPress={onOpenSafety} />
+        <SafetyHeaderButton onPress={onOpenSafety} variant="help" />
       </View>
       {isPendingMatch ? <SearchingRadar colors={colors} /> : null}
       <MapViewContainer
@@ -230,8 +231,8 @@ export type WalkerActiveOrderCardProps = {
 };
 
 function walkerPhaseMeta(status: OrderStatus, atDorm: boolean) {
-  if (atDorm) return { label: 'At dorm', tone: 'warning' as const };
-  if (status === 'picked_up') return { label: 'On the way', tone: 'success' as const };
+  if (status === 'arrived' || atDorm) return { label: 'At dorm', tone: 'warning' as const };
+  if (status === 'picked_up') return { label: 'En route', tone: 'success' as const };
   return { label: 'Awaiting pickup', tone: 'info' as const };
 }
 

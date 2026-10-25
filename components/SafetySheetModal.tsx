@@ -4,6 +4,7 @@ import { playSuccessSound } from '@/lib/audio';
 import { supabase } from '@/lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import * as ImagePicker from 'expo-image-picker';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -22,12 +23,22 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const REPORT_REASONS = [
-  'Walker unresponsive',
+export type SafetyRole = 'courier' | 'requester';
+
+const REQUESTER_REASONS = [
+  'Courier is unresponsive',
+  'Food is cold or damaged',
+  'Order never arrived',
+] as const;
+
+const COURIER_REASONS = [
+  'Orderer unresponsive',
   'Unsafe behavior',
   'Wrong item/restaurant',
   'Other',
 ] as const;
+
+const ORDERER_UNRESPONSIVE = 'Orderer unresponsive';
 
 const SAFETY_REMINDERS = [
   'Meet in a public dorm lobby or dining entrance.',
@@ -35,10 +46,14 @@ const SAFETY_REMINDERS = [
   'Do not enter private rooms or follow anyone off the posted drop.',
 ];
 
+const DROP_PHOTO_BUCKETS = ['deliveries', 'receipts', 'dropoff-photos'] as const;
+
 type SafetySheetModalProps = {
   visible: boolean;
+  role: SafetyRole;
   orderId?: string | null;
   onClose: () => void;
+  onDeliveryCompleted?: () => void;
 };
 
 async function callNumber(tel: string) {
@@ -51,21 +66,48 @@ async function callNumber(tel: string) {
   await Linking.openURL(url);
 }
 
-export default function SafetySheetModal({ visible, orderId, onClose }: SafetySheetModalProps) {
+function isMissingBucketError(error: { message?: string } | null) {
+  const message = (error?.message ?? '').toLowerCase();
+  return message.includes('bucket') && (message.includes('not found') || message.includes('does not exist'));
+}
+
+function isMissingColumnError(error: { message?: string; code?: string } | null) {
+  const message = (error?.message ?? '').toLowerCase();
+  return (
+    Boolean(error?.code === 'PGRST204' || error?.code === '42703') ||
+    message.includes('dropoff_photo_url') ||
+    message.includes('schema cache') ||
+    message.includes('could not find the')
+  );
+}
+
+export default function SafetySheetModal({
+  visible,
+  role,
+  orderId,
+  onClose,
+  onDeliveryCompleted,
+}: SafetySheetModalProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const insets = useSafeAreaInsets();
+  const isCourier = role === 'courier';
+  const reasons = isCourier ? COURIER_REASONS : REQUESTER_REASONS;
 
   const [reason, setReason] = useState<string | null>(null);
   const [details, setDetails] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [leavingAtDoor, setLeavingAtDoor] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
     setReason(null);
     setDetails('');
     setSubmitting(false);
-  }, [visible]);
+    setLeavingAtDoor(false);
+  }, [visible, role]);
+
+  const showLeaveAtDoor = isCourier && reason === ORDERER_UNRESPONSIVE;
 
   async function handleSubmit() {
     if (!reason) {
@@ -82,7 +124,7 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
 
     const { data: userData } = await supabase.auth.getUser();
     if (!userData?.user) {
-      Alert.alert('Authentication', 'Sign in is required to submit a safety report.');
+      Alert.alert('Authentication', 'Sign in is required to submit a report.');
       return;
     }
 
@@ -99,12 +141,162 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
 
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Report submitted', 'Campus support will review this. Call dispatch if you need help now.');
+      Alert.alert(
+        'Report submitted',
+        isCourier
+          ? 'Campus support will review this. Call dispatch if you need help now.'
+          : 'Support will review this. You can still chat with campus staff if needed.'
+      );
       onClose();
     } catch (err: any) {
       Alert.alert('Could not submit', err.message || 'Try again or call campus dispatch.');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function uploadDropoffPhoto(activeOrderId: string, uri: string) {
+    const response = await fetch(uri);
+    if (!response.ok) {
+      throw new Error('Could not read the dropoff photo.');
+    }
+
+    const arrayBuffer = await response.arrayBuffer();
+    const fileBody = new Uint8Array(arrayBuffer);
+    const path = `${activeOrderId}/dropoff_${Date.now()}.jpg`;
+    let lastError: { message?: string } | null = null;
+
+    for (const bucket of DROP_PHOTO_BUCKETS) {
+      const { error: uploadError } = await supabase.storage.from(bucket).upload(path, fileBody, {
+        contentType: 'image/jpeg',
+        upsert: false,
+      });
+
+      if (!uploadError) {
+        const { data } = supabase.storage.from(bucket).getPublicUrl(path);
+        if (!data?.publicUrl) {
+          throw new Error('Could not retrieve the dropoff photo URL.');
+        }
+        return data.publicUrl;
+      }
+
+      lastError = uploadError;
+      if (!isMissingBucketError(uploadError)) {
+        throw uploadError;
+      }
+    }
+
+    throw lastError ?? new Error('Could not upload the dropoff photo.');
+  }
+
+  async function persistDropoffPhotoUrl(
+    activeOrderId: string,
+    walkerId: string,
+    dropoffPhotoUrl: string
+  ) {
+    const { error } = await supabase
+      .from('orders')
+      .update({ dropoff_photo_url: dropoffPhotoUrl })
+      .eq('id', activeOrderId);
+
+    if (!error) return;
+    if (!isMissingColumnError(error)) throw error;
+
+    const { error: deliveryError } = await supabase.from('deliveries').insert({
+      order_id: activeOrderId,
+      walker_id: walkerId,
+      dropoff_photo_url: dropoffPhotoUrl,
+    });
+
+    if (deliveryError) {
+      throw new Error(
+        'Saved the photo, but could not store its URL. Add dropoff_photo_url on orders or a deliveries table.'
+      );
+    }
+  }
+
+  async function handleLeaveAtDoor() {
+    if (!orderId) {
+      Alert.alert('No active order', 'Leave-at-door is only available during a live delivery.');
+      return;
+    }
+
+    setLeavingAtDoor(true);
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      if (userError || !userData?.user) {
+        Alert.alert('Authentication', 'Sign in is required to leave the order at the door.');
+        return;
+      }
+
+      const permission = await ImagePicker.requestCameraPermissionsAsync();
+      if (!permission.granted) {
+        Alert.alert(
+          'Camera required',
+          'Photograph the food left at the dorm entrance before completing leave-at-door.'
+        );
+        return;
+      }
+
+      const result = await ImagePicker.launchCameraAsync({
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+
+      if (result.canceled || !result.assets[0]?.uri) return;
+
+      const photoUrl = await uploadDropoffPhoto(orderId, result.assets[0].uri);
+      await persistDropoffPhotoUrl(orderId, userData.user.id, photoUrl);
+
+      const { data: delivered, error: orderError } = await supabase
+        .from('orders')
+        .update({ status: 'delivered', dropoff_photo_url: photoUrl })
+        .eq('id', orderId)
+        .in('status', ['arrived', 'picked_up', 'matched'])
+        .select('id')
+        .maybeSingle();
+
+      if (orderError) throw orderError;
+      if (!delivered) {
+        // Photo may already be stored; still try status-only update if column update failed earlier.
+        const { data: statusOnly, error: statusError } = await supabase
+          .from('orders')
+          .update({ status: 'delivered' })
+          .eq('id', orderId)
+          .in('status', ['arrived', 'picked_up', 'matched'])
+          .select('id')
+          .maybeSingle();
+        if (statusError) throw statusError;
+        if (!statusOnly) {
+          throw new Error('Could not mark the order delivered. Refresh and try again.');
+        }
+      }
+
+      await supabase.from('active_walks').update({ is_matched: true }).eq('walker_id', userData.user.id);
+
+      if (reason) {
+        await supabase.from('order_reports').insert({
+          order_id: orderId,
+          reporter_id: userData.user.id,
+          reason: ORDERER_UNRESPONSIVE,
+          details: details.trim() || 'Completed via leave-at-door with dropoff photo.',
+        });
+      }
+
+      playSuccessSound();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      Alert.alert(
+        'Left at door',
+        'Dropoff photo saved and the order is marked delivered.'
+      );
+      onDeliveryCompleted?.();
+      onClose();
+    } catch (err: any) {
+      Alert.alert('Leave at door failed', err.message || 'Try again or call campus dispatch.');
+    } finally {
+      setLeavingAtDoor(false);
     }
   }
 
@@ -128,10 +320,23 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
         >
           <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
           <View style={styles.sheetHeader}>
-            <View style={[styles.headerIcon, { backgroundColor: colors.errorSoft }]}>
-              <Ionicons name="shield-checkmark" size={18} color={colors.error} />
+            <View
+              style={[
+                styles.headerIcon,
+                {
+                  backgroundColor: isCourier ? colors.errorSoft : colors.infoSoft,
+                },
+              ]}
+            >
+              <Ionicons
+                name={isCourier ? 'shield-checkmark' : 'help-buoy'}
+                size={18}
+                color={isCourier ? colors.error : colors.info}
+              />
             </View>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>Campus Safety & Support</Text>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>
+              {isCourier ? 'Safety & Dropoff Issues' : 'Help & Support'}
+            </Text>
             <TouchableOpacity onPress={onClose} hitSlop={12}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </TouchableOpacity>
@@ -142,42 +347,58 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.sheetBody}
           >
-            <View style={[styles.emergencyBanner, { backgroundColor: colors.errorSoft, borderColor: colors.error }]}>
-              <Text style={[styles.emergencyLabel, { color: colors.error }]}>Emergency</Text>
-              <Text style={[styles.emergencyCopy, { color: colors.text }]}>
-                If you feel unsafe, leave the drop and call campus resources immediately.
-              </Text>
-              <View style={styles.callRow}>
+            {isCourier ? (
+              <View
+                style={[
+                  styles.emergencyBanner,
+                  { backgroundColor: colors.errorSoft, borderColor: colors.error },
+                ]}
+              >
+                <Text style={[styles.emergencyLabel, { color: colors.error }]}>Emergency</Text>
+                <Text style={[styles.emergencyCopy, { color: colors.text }]}>
+                  If you feel unsafe, leave the drop and call campus resources immediately.
+                </Text>
+                <View style={styles.callRow}>
+                  <TouchableOpacity
+                    onPress={() => callNumber('911')}
+                    activeOpacity={0.85}
+                    style={[styles.callButton, { backgroundColor: colors.error }]}
+                  >
+                    <Ionicons name="call" size={16} color="#FFFFFF" />
+                    <Text style={styles.callButtonText}>911</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => callNumber('7654948221')}
+                    activeOpacity={0.85}
+                    style={[styles.callButton, { backgroundColor: colors.buttonBg }]}
+                  >
+                    <Ionicons name="call-outline" size={16} color={colors.buttonText} />
+                    <Text style={[styles.callButtonAltText, { color: colors.buttonText }]}>
+                      Campus Police
+                    </Text>
+                  </TouchableOpacity>
+                </View>
                 <TouchableOpacity
-                  onPress={() => callNumber('911')}
+                  onPress={() => callNumber('7654947233')}
                   activeOpacity={0.85}
-                  style={[styles.callButton, { backgroundColor: colors.error }]}
+                  style={[
+                    styles.escortButton,
+                    { borderColor: colors.border, backgroundColor: colors.card },
+                  ]}
                 >
-                  <Ionicons name="call" size={16} color="#FFFFFF" />
-                  <Text style={styles.callButtonText}>911</Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={() => callNumber('7654948221')}
-                  activeOpacity={0.85}
-                  style={[styles.callButton, { backgroundColor: colors.buttonBg }]}
-                >
-                  <Ionicons name="call-outline" size={16} color={colors.buttonText} />
-                  <Text style={[styles.callButtonAltText, { color: colors.buttonText }]}>Campus Police</Text>
+                  <Ionicons name="walk-outline" size={16} color={colors.text} />
+                  <Text style={[styles.escortText, { color: colors.text }]}>
+                    Campus Escort Service
+                  </Text>
                 </TouchableOpacity>
               </View>
-              <TouchableOpacity
-                onPress={() => callNumber('7654947233')}
-                activeOpacity={0.85}
-                style={[styles.escortButton, { borderColor: colors.border, backgroundColor: colors.card }]}
-              >
-                <Ionicons name="walk-outline" size={16} color={colors.text} />
-                <Text style={[styles.escortText, { color: colors.text }]}>Campus Escort Service</Text>
-              </TouchableOpacity>
-            </View>
+            ) : null}
 
-            <Text style={[styles.sectionLabel, { color: colors.text }]}>Report an issue</Text>
+            <Text style={[styles.sectionLabel, { color: colors.text }]}>
+              {isCourier ? 'Report a dropoff issue' : 'What went wrong?'}
+            </Text>
             <View style={styles.reasonWrap}>
-              {REPORT_REASONS.map((item) => {
+              {reasons.map((item) => {
                 const selected = reason === item;
                 return (
                   <TouchableOpacity
@@ -195,51 +416,103 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
                       },
                     ]}
                   >
-                    <Text style={[styles.reasonText, { color: selected ? colors.selectedText : colors.text }]}>
+                    <Text
+                      style={[
+                        styles.reasonText,
+                        { color: selected ? colors.selectedText : colors.text },
+                      ]}
+                    >
                       {item}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
-            <TextInput
-              value={details}
-              onChangeText={setDetails}
-              placeholder="Optional details for campus support"
-              placeholderTextColor={colors.hint}
-              multiline
-              maxLength={400}
-              style={[
-                styles.details,
-                { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
-              ]}
-            />
-            <TouchableOpacity
-              onPress={handleSubmit}
-              disabled={submitting}
-              activeOpacity={0.85}
-              style={[
-                styles.submitButton,
-                { backgroundColor: colors.buttonBg },
-                submitting && styles.buttonDisabled,
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator color={colors.buttonText} />
-              ) : (
-                <Text style={[styles.submitText, { color: colors.buttonText }]}>Submit Report</Text>
-              )}
-            </TouchableOpacity>
 
-            <Text style={[styles.sectionLabel, styles.remindersLabel, { color: colors.text }]}>
-              Safety reminders
-            </Text>
-            {SAFETY_REMINDERS.map((item) => (
-              <View key={item} style={styles.reminderRow}>
-                <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-                <Text style={[styles.reminderText, { color: colors.muted }]}>{item}</Text>
-              </View>
-            ))}
+            {showLeaveAtDoor ? (
+              <>
+                <Text style={[styles.leaveHint, { color: colors.muted }]}>
+                  If the orderer is not responding, photograph the food at the dorm entrance and
+                  leave it there. Do not call the requester.
+                </Text>
+                <TouchableOpacity
+                  onPress={handleLeaveAtDoor}
+                  disabled={leavingAtDoor}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.submitButton,
+                    { backgroundColor: colors.buttonBg },
+                    leavingAtDoor && styles.buttonDisabled,
+                  ]}
+                >
+                  {leavingAtDoor ? (
+                    <ActivityIndicator color={colors.buttonText} />
+                  ) : (
+                    <View style={styles.leaveRow}>
+                      <Ionicons name="camera-outline" size={18} color={colors.buttonText} />
+                      <Text style={[styles.submitText, { color: colors.buttonText }]}>
+                        Leave at door
+                      </Text>
+                    </View>
+                  )}
+                </TouchableOpacity>
+              </>
+            ) : (
+              <>
+                <TextInput
+                  value={details}
+                  onChangeText={setDetails}
+                  placeholder={
+                    isCourier
+                      ? 'Optional details for campus support'
+                      : 'Optional details for Hoppr support'
+                  }
+                  placeholderTextColor={colors.hint}
+                  multiline
+                  maxLength={400}
+                  style={[
+                    styles.details,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.inputBg,
+                      borderColor: colors.border,
+                    },
+                  ]}
+                />
+                <TouchableOpacity
+                  onPress={handleSubmit}
+                  disabled={submitting}
+                  activeOpacity={0.85}
+                  style={[
+                    styles.submitButton,
+                    { backgroundColor: colors.buttonBg },
+                    submitting && styles.buttonDisabled,
+                  ]}
+                >
+                  {submitting ? (
+                    <ActivityIndicator color={colors.buttonText} />
+                  ) : (
+                    <Text style={[styles.submitText, { color: colors.buttonText }]}>
+                      Submit Report
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </>
+            )}
+
+            {isCourier ? (
+              <>
+                <Text style={[styles.sectionLabel, styles.remindersLabel, { color: colors.text }]}>
+                  Safety reminders
+                </Text>
+                {SAFETY_REMINDERS.map((item) => (
+                  <View key={item} style={styles.reminderRow}>
+                    <Ionicons name="checkmark-circle" size={16} color={colors.success} />
+                    <Text style={[styles.reminderText, { color: colors.muted }]}>{item}</Text>
+                  </View>
+                ))}
+              </>
+            ) : null}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -247,9 +520,16 @@ export default function SafetySheetModal({ visible, orderId, onClose }: SafetySh
   );
 }
 
-export function SafetyHeaderButton({ onPress }: { onPress: () => void }) {
+export function SafetyHeaderButton({
+  onPress,
+  variant = 'safety',
+}: {
+  onPress: () => void;
+  variant?: 'safety' | 'help';
+}) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
+  const isHelp = variant === 'help';
 
   return (
     <TouchableOpacity
@@ -257,10 +537,20 @@ export function SafetyHeaderButton({ onPress }: { onPress: () => void }) {
       hitSlop={8}
       activeOpacity={0.8}
       accessibilityRole="button"
-      accessibilityLabel="Open campus safety and support"
-      style={[styles.safetyIcon, { backgroundColor: colors.errorSoft, borderColor: colors.error }]}
+      accessibilityLabel={isHelp ? 'Open help and support' : 'Open campus safety and support'}
+      style={[
+        styles.safetyIcon,
+        {
+          backgroundColor: isHelp ? colors.infoSoft : colors.errorSoft,
+          borderColor: isHelp ? colors.info : colors.error,
+        },
+      ]}
     >
-      <Ionicons name="shield-outline" size={15} color={colors.error} />
+      <Ionicons
+        name={isHelp ? 'help-buoy-outline' : 'shield-outline'}
+        size={15}
+        color={isHelp ? colors.info : colors.error}
+      />
     </TouchableOpacity>
   );
 }
@@ -385,6 +675,16 @@ const styles = StyleSheet.create({
   reasonText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  leaveHint: {
+    fontSize: 14,
+    lineHeight: 20,
+    marginBottom: 12,
+  },
+  leaveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   details: {
     minHeight: 88,
