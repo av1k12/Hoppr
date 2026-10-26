@@ -65,6 +65,7 @@ export interface Order {
   dropoff_node_id: string;
   pickup_code: string;
   pickup_name?: string | null;
+  dropoff_instructions?: string | null;
   status: OrderStatus;
   base_delivery_fee: number; // in cents
   detour_fee: number; // in cents
@@ -72,6 +73,7 @@ export interface Order {
   stripe_payment_intent_id?: string | null;
   pickup_photo_url?: string | null;
   dropoff_photo_url?: string | null;
+  receipt_photo_url?: string | null;
   matched_at?: string | null;
   rating?: number | null;
   review_comment?: string | null;

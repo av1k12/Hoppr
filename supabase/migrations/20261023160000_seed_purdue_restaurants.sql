@@ -9,17 +9,9 @@ where lower(name) = 'chipotle'
     select 1 from public.restaurants where lower(name) = 'chipotle (chauncey)'
   );
 
-update public.restaurants
-set name = 'Panda Express (PMU)'
-where lower(name) = 'panda express'
-  and not exists (
-    select 1 from public.restaurants where lower(name) = 'panda express (pmu)'
-  );
-
 with seed (name, lng, lat) as (
   values
     ('Chipotle (Chauncey)', -86.9080::double precision, 40.4238::double precision),
-    ('Panda Express (PMU)', -86.9103, 40.4247),
     ('Chick-fil-A (Frieda Parker)', -86.9210, 40.4274),
     ('Raising Cane''s (State St)', -86.9085, 40.4241),
     ('Starbucks (Third Street)', -86.9172, 40.4275),

@@ -81,3 +81,29 @@ export async function notifyOrderStatusChange(
     trigger: null,
   });
 }
+
+export async function notifyChatMessage(body: string, enabled = true) {
+  if (!enabled) return;
+
+  const text = body.trim();
+  if (!text) return;
+
+  const allowed = await ensureNotificationPermissions();
+  if (!allowed) return;
+
+  if (Platform.OS === 'android') {
+    await Notifications.setNotificationChannelAsync('chat-messages', {
+      name: 'Chat messages',
+      importance: Notifications.AndroidImportance.HIGH,
+    });
+  }
+
+  await Notifications.scheduleNotificationAsync({
+    content: {
+      title: 'New message',
+      body: text.length > 140 ? `${text.slice(0, 137)}…` : text,
+      sound: true,
+    },
+    trigger: null,
+  });
+}

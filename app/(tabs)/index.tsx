@@ -2,16 +2,18 @@ import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
 import DormPicker from '@/components/DormPicker';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
+import RoleLockView from '@/components/RoleLockView';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
 import { LatLngPoint, parseGeoPoint, toEwktPoint } from '@/lib/geo';
 import { acceptPendingOrder, findPendingOrderForDropoff } from '@/lib/matching';
 import { alertIfOffline } from '@/lib/network';
+import { notifyChatMessage } from '@/lib/orderNotifications';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
-import { ActiveWalk, CampusNode, Order, OrderStatus, Profile } from '@/types/database';
+import { ActiveWalk, CampusNode, Order, OrderMessage, OrderStatus, Profile } from '@/types/database';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
@@ -23,6 +25,7 @@ import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
+import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -66,7 +69,7 @@ function formatCents(cents: number) {
 }
 
 function offerPayoutCents(order: Order) {
-  return BASE_EARNING_CENTS + (order.detour_fee ?? 0) + (order.tip_amount ?? 0);
+  return (order.base_delivery_fee ?? BASE_EARNING_CENTS) + (order.detour_fee ?? 0) + (order.tip_amount ?? 0);
 }
 
 function formatCountdown(ms: number) {
@@ -147,6 +150,8 @@ export default function WalkerScreen() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [updatingOrder, setUpdatingOrder] = useState(false);
   const [chatVisible, setChatVisible] = useState(false);
+  const [chatUnread, setChatUnread] = useState(false);
+  const chatVisibleRef = useRef(false);
   const [safetyVisible, setSafetyVisible] = useState(false);
   const [liveWalk, setLiveWalk] = useState<LiveWalk | null>(null);
   const [walkRemainingMs, setWalkRemainingMs] = useState(0);
@@ -163,12 +168,15 @@ export default function WalkerScreen() {
   const [respondingOffer, setRespondingOffer] = useState(false);
   const [arrivedAtDorm, setArrivedAtDorm] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [requesterOrderLocked, setRequesterOrderLocked] = useState(false);
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
 
   const clearActiveDeliveryLocal = useCallback(() => {
+    activeDeliveryIdRef.current = null;
     setActiveDelivery(null);
     setChatVisible(false);
+    setChatUnread(false);
     setSafetyVisible(false);
     setPickupInput('');
     setCodeError(null);
@@ -177,9 +185,18 @@ export default function WalkerScreen() {
     setArrivedAtDorm(false);
   }, []);
 
+  const liveWalkRef = useRef<LiveWalk | null>(null);
+  useEffect(() => {
+    liveWalkRef.current = liveWalk;
+  }, [liveWalk]);
+
   useEffect(() => {
     activeDeliveryIdRef.current = activeDelivery?.order.id ?? null;
   }, [activeDelivery?.order.id]);
+
+  useEffect(() => {
+    chatVisibleRef.current = chatVisible;
+  }, [chatVisible]);
 
   useEffect(() => {
     setArrivedAtDorm(false);
@@ -239,7 +256,36 @@ export default function WalkerScreen() {
     setPickupInput('');
     setPickupPhotoUri(null);
     setArrivedAtDorm(false);
+    setRequesterOrderLocked(false);
   }, [userId]);
+
+  const checkRequesterOrderLock = useCallback(async () => {
+    if (!userId) {
+      setRequesterOrderLocked(false);
+      return;
+    }
+
+    const { data, error } = await supabase
+      .from('orders')
+      .select('id')
+      .eq('requester_id', userId)
+      .in('status', ['pending_match', 'matched', 'picked_up', 'arrived'])
+      .limit(1)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('Failed to check requester order lock:', error.message);
+      return;
+    }
+
+    setRequesterOrderLocked(Boolean(data?.id));
+  }, [userId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void checkRequesterOrderLock();
+    }, [checkRequesterOrderLock])
+  );
 
   const isLiveDelivery =
     activeDelivery?.order.status === 'matched' ||
@@ -362,6 +408,27 @@ export default function WalkerScreen() {
     }
   }, [presentIncomingOffer]);
 
+  const releaseCancelledDelivery = useCallback(async () => {
+    clearActiveDeliveryLocal();
+    Alert.alert(
+      'Order cancelled by requester',
+      'This delivery was cancelled. Looking for new nearby orders.'
+    );
+
+    const walk = liveWalkRef.current;
+    if (walk?.id) {
+      const { error } = await supabase
+        .from('active_walks')
+        .update({ is_matched: false })
+        .eq('id', walk.id);
+      if (error) {
+        console.warn('Failed to reopen walk after cancel:', error.message);
+      }
+    }
+
+    void loadIncomingOffer();
+  }, [clearActiveDeliveryLocal, loadIncomingOffer]);
+
   const handleIncomingOrderUpdate = useCallback(
     async (payload: RealtimePostgresChangesPayload<Order>) => {
       const next = payload.new as Order;
@@ -377,7 +444,11 @@ export default function WalkerScreen() {
 
       if (!assignedToMe && wasMine) {
         if (activeDeliveryIdRef.current === next.id) {
-          clearActiveDeliveryLocal();
+          if (next.status === 'cancelled') {
+            await releaseCancelledDelivery();
+          } else {
+            clearActiveDeliveryLocal();
+          }
         }
         return;
       }
@@ -393,12 +464,16 @@ export default function WalkerScreen() {
         return;
       }
 
-      if (next.status === 'delivered' || next.status === 'cancelled') {
+      if (next.status === 'cancelled') {
+        if (activeDeliveryIdRef.current === next.id) {
+          await releaseCancelledDelivery();
+        }
+        return;
+      }
+
+      if (next.status === 'delivered') {
         if (activeDeliveryIdRef.current === next.id) {
           clearActiveDeliveryLocal();
-          if (next.status === 'cancelled') {
-            Alert.alert('Order cancelled', 'The requester cancelled this delivery.');
-          }
         }
         return;
       }
@@ -409,7 +484,7 @@ export default function WalkerScreen() {
       setActiveDelivery(delivery);
       setIncomingOffer(null);
     },
-    [clearActiveDeliveryLocal, loadIncomingOffer]
+    [clearActiveDeliveryLocal, loadIncomingOffer, releaseCancelledDelivery]
   );
 
   const handlePendingOrderInsert = useCallback(
@@ -440,8 +515,40 @@ export default function WalkerScreen() {
     [loadIncomingOffer]
   );
 
-  const openChat = useCallback(() => setChatVisible(true), []);
+  const openChat = useCallback(() => {
+    setChatUnread(false);
+    setChatVisible(true);
+  }, []);
   const openSafety = useCallback(() => setSafetyVisible(true), []);
+
+  useEffect(() => {
+    const orderId = activeDelivery?.order.id;
+    if (!orderId || !userId) return;
+
+    const channel = supabase
+      .channel(`courier-chat-alerts-${orderId}-${realtimeEpoch}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'order_messages',
+          filter: `order_id=eq.${orderId}`,
+        },
+        (payload) => {
+          const next = payload.new as OrderMessage;
+          if (!next?.sender_id || next.sender_id === userId) return;
+          if (chatVisibleRef.current) return;
+          setChatUnread(true);
+          void notifyChatMessage(String(next.body ?? ''));
+        }
+      )
+      .subscribe();
+
+    return () => {
+      removeRealtimeChannel(channel);
+    };
+  }, [activeDelivery?.order.id, userId, realtimeEpoch]);
 
   useEffect(() => {
     const channel = supabase
@@ -592,11 +699,12 @@ export default function WalkerScreen() {
       .eq('id', previousId)
       .maybeSingle();
 
-    clearActiveDeliveryLocal();
-
     if (previousOrder?.status === 'cancelled') {
-      Alert.alert('Order cancelled', 'The requester cancelled this delivery.');
+      await releaseCancelledDelivery();
+      return;
     }
+
+    clearActiveDeliveryLocal();
   }
 
   async function handleRefresh() {
@@ -659,6 +767,13 @@ export default function WalkerScreen() {
 
   async function handleStartWalk() {
     if (alertIfOffline(isConnected)) return;
+    if (requesterOrderLocked) {
+      Alert.alert(
+        'Active order',
+        'You cannot start a hop until your order is delivered or cancelled.'
+      );
+      return;
+    }
     if (!selectedNodeId) {
       Alert.alert('Selection Required', 'Please choose a destination dorm.');
       return;
@@ -1243,6 +1358,7 @@ export default function WalkerScreen() {
           orderStatus={activeDelivery.order.status}
           pickupLocation={activeDelivery.pickupLocation}
           dropoffDestination={activeDelivery.dropoffDestination}
+          dropoffInstructions={activeDelivery.order.dropoff_instructions}
           pickupName={orderPickupName(activeDelivery.order)}
           statusCopy={deliverySubtitle(activeDelivery.order.status)}
           pickupPhotoUri={pickupPhotoUri}
@@ -1253,6 +1369,7 @@ export default function WalkerScreen() {
           canConfirmPickup={canConfirmPickup}
           canCompleteDelivery={canCompleteDelivery}
           isConnected={isConnected}
+          chatUnread={chatUnread}
           onOpenChat={openChat}
           onOpenSafety={openSafety}
           onReleaseOrder={handleReleaseOrder}
@@ -1302,7 +1419,9 @@ export default function WalkerScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        {isVerified && liveWalk && !activeDelivery ? (
+        {requesterOrderLocked ? (
+          <RoleLockView message="You have an active order. You cannot start a hop until your order is delivered or cancelled." />
+        ) : isVerified && liveWalk && !activeDelivery ? (
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.liveHeader}>
               <View style={styles.onlineStatus}>
@@ -1350,7 +1469,7 @@ export default function WalkerScreen() {
           </View>
         ) : null}
 
-        {!isVerified ? (
+        {requesterOrderLocked ? null : !isVerified ? (
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={[styles.iconChip, { backgroundColor: colors.warningSoft }]}>
               <Ionicons name="shield-checkmark-outline" size={18} color={colors.warning} />

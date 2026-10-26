@@ -194,7 +194,7 @@ export async function seedDemoScenario() {
     pickup_code: '4242',
     pickup_name: 'John D.',
     status: 'delivered',
-    base_delivery_fee: 300,
+    base_delivery_fee: 249,
     detour_fee: 0,
     platform_fee: 99,
     stripe_payment_intent_id: SEED_PAYMENT_REF,

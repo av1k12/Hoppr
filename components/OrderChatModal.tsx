@@ -366,6 +366,7 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 12,
     fontSize: 16,
+    letterSpacing: 0,
   },
   sendBtn: {
     width: 44,

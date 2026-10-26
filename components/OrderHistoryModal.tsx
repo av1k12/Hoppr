@@ -2,7 +2,7 @@ import CachedImage from '@/components/CachedImage';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme, ThemeColors } from '@/constants/Colors';
 import { supabase } from '@/lib/supabase';
-import { Order, OrderStatus, Profile } from '@/types/database';
+import { Order, OrderStatus } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import { FlashList } from '@shopify/flash-list';
 import * as Haptics from 'expo-haptics';
@@ -23,8 +23,13 @@ type HistoryRow = {
   order: Order;
   restaurantName: string;
   dropoffName: string;
-  walker: Pick<Profile, 'full_name' | 'email' | 'campus_email' | 'rating_avg'> | null;
+  walker: { full_name: string | null } | null;
 };
+
+function courierDisplayName(fullName: string | null | undefined) {
+  const first = fullName?.trim().split(/\s+/)[0];
+  return first || 'Your Courier';
+}
 
 function formatCents(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -145,14 +150,9 @@ export default function OrderHistoryModal({
           ? supabase.from('campus_nodes').select('id, name').in('id', dropoffIds)
           : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
         walkerIds.length
-          ? supabase
-              .from('profiles')
-              .select('id, full_name, email, campus_email, rating_avg')
-              .in('id', walkerIds)
+          ? supabase.from('profiles').select('id, full_name').in('id', walkerIds)
           : Promise.resolve({
-              data: [] as Array<
-                Pick<Profile, 'full_name' | 'email' | 'campus_email' | 'rating_avg'> & { id: string }
-              >,
+              data: [] as Array<{ id: string; full_name: string | null }>,
             }),
       ]);
 
@@ -164,10 +164,7 @@ export default function OrderHistoryModal({
         (walkersResult.data ?? []).map((row) => [
           row.id,
           {
-            full_name: row.full_name,
-            email: row.email,
-            campus_email: row.campus_email,
-            rating_avg: row.rating_avg,
+            full_name: row.full_name ?? null,
           },
         ])
       );
@@ -297,16 +294,22 @@ const HistoryOrderRow = memo(function HistoryOrderRow({
         {formatOrderWhen(row.order.created_at)}
       </Text>
       <View style={styles.rowFooter}>
-        <StarRow rating={row.order.rating ?? 0} colors={colors} />
+        <StarRow rating={row.order.rating} colors={colors} />
         <Text style={[styles.rowTotal, { color: colors.text }]}>{formatCents(total)}</Text>
       </View>
     </TouchableOpacity>
   );
 });
 
-function StarRow({ rating, colors }: { rating: number; colors: ThemeColors }) {
-  if (!rating) {
-    return <Text style={[styles.unrated, { color: colors.hint }]}>No rating</Text>;
+function StarRow({
+  rating,
+  colors,
+}: {
+  rating: number | null | undefined;
+  colors: ThemeColors;
+}) {
+  if (rating == null || typeof rating !== 'number' || rating < 1 || rating > 5) {
+    return <Text style={[styles.unrated, { color: colors.hint }]}>Unrated</Text>;
   }
 
   return (
@@ -336,7 +339,7 @@ function ReceiptDetail({
   const tip = order.tip_amount ?? 0;
   const total = orderTotalCents(order);
   const tone = statusTone(order.status, colors);
-  const walkerName = row.walker?.full_name || row.walker?.campus_email || row.walker?.email || 'Walker';
+  const courierName = courierDisplayName(row.walker?.full_name);
 
   return (
     <ScrollView
@@ -350,7 +353,7 @@ function ReceiptDetail({
         <Text style={[styles.detailTitle, { color: colors.text }]}>{row.restaurantName}</Text>
         <Text style={[styles.rowMeta, { color: colors.muted }]}>{row.dropoffName}</Text>
         <Text style={[styles.rowMeta, { color: colors.hint }]}>{formatOrderWhen(order.created_at)}</Text>
-        <StarRow rating={order.rating ?? 0} colors={colors} />
+        <StarRow rating={order.rating} colors={colors} />
         {order.review_comment ? (
           <Text style={[styles.review, { color: colors.muted }]}>“{order.review_comment}”</Text>
         ) : null}
@@ -388,22 +391,12 @@ function ReceiptDetail({
       </View>
 
       <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.sectionLabel, { color: colors.text }]}>Walker</Text>
+        <Text style={[styles.sectionLabel, { color: colors.text }]}>Courier</Text>
         {row.walker ? (
-          <>
-            <Text style={[styles.detailTitle, { color: colors.text }]}>{walkerName}</Text>
-            <Text style={[styles.rowMeta, { color: colors.muted }]}>
-              {row.walker.campus_email || row.walker.email}
-            </Text>
-            {row.walker.rating_avg ? (
-              <Text style={[styles.rowMeta, { color: colors.hint }]}>
-                Campus rating {Number(row.walker.rating_avg).toFixed(1)}
-              </Text>
-            ) : null}
-          </>
+          <Text style={[styles.detailTitle, { color: colors.text }]}>{courierName}</Text>
         ) : (
           <Text style={[styles.rowMeta, { color: colors.muted }]}>
-            No walker was assigned to this order.
+            No courier was assigned to this order.
           </Text>
         )}
       </View>

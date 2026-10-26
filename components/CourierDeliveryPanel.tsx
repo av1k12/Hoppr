@@ -21,6 +21,7 @@ export type CourierDeliveryPanelProps = {
   orderStatus: OrderStatus;
   pickupLocation: string;
   dropoffDestination: string;
+  dropoffInstructions?: string | null;
   pickupName: string;
   statusCopy: string;
   pickupPhotoUri: string | null;
@@ -31,6 +32,7 @@ export type CourierDeliveryPanelProps = {
   canConfirmPickup: boolean;
   canCompleteDelivery: boolean;
   isConnected: boolean;
+  chatUnread?: boolean;
   onOpenChat: () => void;
   onOpenSafety: () => void;
   onReleaseOrder: () => void;
@@ -47,6 +49,7 @@ export default function CourierDeliveryPanel({
   phase,
   pickupLocation,
   dropoffDestination,
+  dropoffInstructions = null,
   pickupName,
   statusCopy,
   pickupPhotoUri,
@@ -57,6 +60,7 @@ export default function CourierDeliveryPanel({
   canConfirmPickup,
   canCompleteDelivery,
   isConnected,
+  chatUnread = false,
   onOpenChat,
   onOpenSafety,
   onReleaseOrder,
@@ -119,6 +123,21 @@ export default function CourierDeliveryPanel({
               <Text style={[styles.detailValue, { color: colors.text }]}>{dropoffDestination}</Text>
             </View>
           </View>
+          {dropoffInstructions?.trim() ? (
+            <View
+              style={[
+                styles.instructionsCard,
+                { backgroundColor: colors.infoSoft, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.instructionsLabel, { color: colors.muted }]}>
+                Drop-off instructions
+              </Text>
+              <Text style={[styles.instructionsText, { color: colors.text }]}>
+                {dropoffInstructions.trim()}
+              </Text>
+            </View>
+          ) : null}
 
           <TouchableOpacity
             onPress={onOpenChat}
@@ -127,6 +146,7 @@ export default function CourierDeliveryPanel({
           >
             <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.text} />
             <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Chat with Requester</Text>
+            {chatUnread ? <View style={styles.unreadDot} /> : null}
           </TouchableOpacity>
 
           {phase === 'matched' ? (
@@ -338,7 +358,28 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: -0.2,
   },
+  instructionsCard: {
+    borderWidth: 1,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    marginBottom: 10,
+    gap: 4,
+  },
+  instructionsLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  instructionsText: {
+    fontSize: 15,
+    lineHeight: 21,
+    fontWeight: '500',
+    letterSpacing: 0,
+  },
   secondaryBtn: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -352,6 +393,15 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontSize: 15,
     fontWeight: '600',
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 8,
+    right: 12,
+    width: 9,
+    height: 9,
+    borderRadius: 999,
+    backgroundColor: '#EF4444',
   },
   sectionHint: {
     fontSize: 14,

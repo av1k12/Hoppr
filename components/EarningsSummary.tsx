@@ -3,7 +3,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { memo } from 'react';
 import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
-export const BASE_EARNING_CENTS = 300;
+export const BASE_EARNING_CENTS = 249;
 
 export type EarningsDelivery = {
   id: string;

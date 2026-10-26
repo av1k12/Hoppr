@@ -458,6 +458,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '600',
     marginBottom: 8,
+    letterSpacing: 0,
   },
   codeInput: {
     letterSpacing: 8,

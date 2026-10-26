@@ -58,12 +58,11 @@ type SafetySheetModalProps = {
 
 async function callNumber(tel: string) {
   const url = `tel:${tel}`;
-  const supported = await Linking.canOpenURL(url);
-  if (!supported) {
+  try {
+    await Linking.openURL(url);
+  } catch {
     Alert.alert('Unable to place call', `Call ${tel} from your phone.`);
-    return;
   }
-  await Linking.openURL(url);
 }
 
 function isMissingBucketError(error: { message?: string } | null) {
@@ -457,16 +456,42 @@ export default function SafetySheetModal({
                   )}
                 </TouchableOpacity>
               </>
+            ) : !isCourier ? (
+              reason ? (
+                <>
+                  <Text style={[styles.leaveHint, { color: colors.muted }]}>
+                    For this issue, contact Hoppr support directly. A support agent can help track
+                    your order and follow up with your courier.
+                  </Text>
+                  <Text style={[styles.supportNumber, { color: colors.text }]}>513-331-4504</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      void Linking.openURL('tel:5133314504').catch(() => {
+                        Alert.alert('Unable to place call', 'Call 513-331-4504 from your phone.');
+                      });
+                    }}
+                    activeOpacity={0.85}
+                    style={[styles.submitButton, { backgroundColor: colors.buttonBg }]}
+                  >
+                    <View style={styles.leaveRow}>
+                      <Ionicons name="call-outline" size={18} color={colors.buttonText} />
+                      <Text style={[styles.submitText, { color: colors.buttonText }]}>
+                        Call 513-331-4504
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <Text style={[styles.leaveHint, { color: colors.muted }]}>
+                  Choose a reason above to get support options.
+                </Text>
+              )
             ) : (
               <>
                 <TextInput
                   value={details}
                   onChangeText={setDetails}
-                  placeholder={
-                    isCourier
-                      ? 'Optional details for campus support'
-                      : 'Optional details for Hoppr support'
-                  }
+                  placeholder="Optional details for campus support"
                   placeholderTextColor={colors.hint}
                   multiline
                   maxLength={400}
@@ -686,6 +711,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  supportNumber: {
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+    textAlign: 'center',
+    marginBottom: 12,
+  },
   details: {
     minHeight: 88,
     borderWidth: 1,
@@ -696,6 +728,7 @@ const styles = StyleSheet.create({
     fontSize: 15,
     textAlignVertical: 'top',
     marginBottom: 12,
+    letterSpacing: 0,
   },
   submitButton: {
     minHeight: 50,

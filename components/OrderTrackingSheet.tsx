@@ -80,6 +80,7 @@ export type OrderTrackingSheetProps = {
   isPendingMatch: boolean;
   waitingForWalkerGps?: boolean;
   cancelling?: boolean;
+  chatUnread?: boolean;
   onOpenChat: () => void;
   onOpenSafety: () => void;
   onCancel: () => void;
@@ -96,6 +97,7 @@ export default function OrderTrackingSheet({
   isPendingMatch,
   waitingForWalkerGps = false,
   cancelling = false,
+  chatUnread = false,
   onOpenChat,
   onOpenSafety,
   onCancel,
@@ -178,6 +180,7 @@ export default function OrderTrackingSheet({
           >
             <Ionicons name="chatbubble-ellipses-outline" size={18} color={colors.text} />
             <Text style={[styles.actionChipText, { color: colors.text }]}>Message</Text>
+            {chatUnread ? <View style={styles.unreadDot} /> : null}
           </TouchableOpacity>
           <TouchableOpacity
             onPress={onOpenSafety}
@@ -316,6 +319,7 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   actionChip: {
+    position: 'relative',
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
@@ -328,6 +332,15 @@ const styles = StyleSheet.create({
   actionChipText: {
     fontSize: 15,
     fontWeight: '600',
+  },
+  unreadDot: {
+    position: 'absolute',
+    top: 8,
+    right: 12,
+    width: 9,
+    height: 9,
+    borderRadius: 999,
+    backgroundColor: '#EF4444',
   },
   cancelButton: {
     alignItems: 'center',
