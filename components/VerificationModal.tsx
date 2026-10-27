@@ -8,6 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   Animated,
   Dimensions,
   Easing,
@@ -214,12 +215,12 @@ export default function VerificationModal({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       onVerified?.(profile);
       requestClose();
-    } catch (err: unknown) {
-      const message =
-        err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
-          ? err.message
-          : 'Failed to verify your campus ID.';
-      setCodeError(message);
+    } catch {
+      setCodeError('Incorrect or expired code.');
+      Alert.alert(
+        'Incorrect Code',
+        'The code you entered is incorrect or has expired. Please try again.'
+      );
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       verifyInFlightRef.current = false;

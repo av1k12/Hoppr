@@ -1,20 +1,21 @@
 import { useFonts } from 'expo-font';
-import { DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import 'react-native-gesture-handler';
 import 'react-native-reanimated';
 import "../global.css";
 
-import AuthView from '@/components/AuthView';
 import OfflineNotice from '@/components/OfflineNotice';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
 import type { Session } from '@supabase/supabase-js';
+
+const AUTH_ROUTES = new Set(['/login', '/forgot-password', '/verify-reset', '/verify']);
 
 function isUsableStripeKey(key?: string) {
   if (!key) return false;
@@ -122,19 +123,53 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav({ session }: { session: Session | null }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const passwordResetActive = useAppStore((state) => state.passwordResetActive);
+  const pendingCampusVerify = useAppStore((state) => state.pendingCampusVerify);
+  const showApp = Boolean(session) && !passwordResetActive && !pendingCampusVerify;
+  const wasSignedInRef = useRef(Boolean(session));
+
+  useEffect(() => {
+    if (session) {
+      wasSignedInRef.current = true;
+      if (showApp && AUTH_ROUTES.has(pathname)) {
+        router.replace('/(tabs)');
+      }
+      return;
+    }
+
+    if (wasSignedInRef.current) {
+      wasSignedInRef.current = false;
+      router.replace('/login');
+      return;
+    }
+
+    // Cold start / no session: keep users off protected routes.
+    if (!AUTH_ROUTES.has(pathname)) {
+      router.replace('/login');
+    }
+  }, [session, showApp, pathname, router]);
+
   return (
     <GestureHandlerRootView style={styles.root}>
       <SafeStripeProvider>
         <ThemeProvider value={DefaultTheme}>
-          {session ? (
-            <Stack>
-              <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-              <Stack.Screen name="profile" options={{ presentation: 'card' }} />
-              <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
-            </Stack>
-          ) : (
-            <AuthView />
-          )}
+          <Stack>
+            <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="profile" options={{ presentation: 'card' }} />
+            <Stack.Screen name="modal" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="login" options={{ headerShown: false, animation: 'fade' }} />
+            <Stack.Screen
+              name="forgot-password"
+              options={{ headerShown: false, animation: 'fade' }}
+            />
+            <Stack.Screen
+              name="verify-reset"
+              options={{ headerShown: false, animation: 'fade' }}
+            />
+            <Stack.Screen name="verify" options={{ headerShown: false, animation: 'fade' }} />
+          </Stack>
           <OfflineNotice />
         </ThemeProvider>
       </SafeStripeProvider>

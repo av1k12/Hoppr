@@ -2,10 +2,13 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { DEV_TEST_EMAIL, tryDevSession } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
+import { useAppStore } from '@/stores/app';
 import * as Haptics from 'expo-haptics';
+import { router } from 'expo-router';
 import { useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   KeyboardAvoidingView,
   Platform,
   Pressable,
@@ -19,6 +22,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
 
 type AuthMode = 'signin' | 'signup';
 type FocusedField = 'email' | 'password' | null;
@@ -35,6 +39,7 @@ export default function AuthView() {
   const [submitting, setSubmitting] = useState(false);
   const [focusedField, setFocusedField] = useState<FocusedField>(null);
   const [leadWidth, setLeadWidth] = useState(0);
+  const setPendingCampusVerify = useAppStore((state) => state.setPendingCampusVerify);
 
   async function handleSignIn(nextEmail: string, nextPassword: string) {
     const { error: signInError } = await supabase.auth.signInWithPassword({
@@ -45,18 +50,53 @@ export default function AuthView() {
   }
 
   async function handleSignUp(nextEmail: string, nextPassword: string) {
+    if (!nextEmail.trim().toLowerCase().endsWith('.edu')) {
+      Alert.alert('Invalid Email', 'You must use a valid .edu email address to sign up.');
+      throw new Error('You must use a valid .edu email address to sign up.');
+    }
+    if (!EDU_EMAIL.test(nextEmail)) {
+      Alert.alert('Invalid Email', 'You must use a valid .edu email address to sign up.');
+      throw new Error('You must use a valid .edu email address to sign up.');
+    }
+
+    setPendingCampusVerify(true);
+
     const { data, error: signUpError } = await supabase.auth.signUp({
       email: nextEmail,
       password: nextPassword,
     });
-    if (signUpError) throw signUpError;
+    if (signUpError) {
+      setPendingCampusVerify(false);
+      throw signUpError;
+    }
     if (!data.session) {
+      setPendingCampusVerify(false);
       throw new Error('Account created. Confirm your email, then sign in.');
     }
+
+    const { data: codeData, error: codeError } = await supabase.functions.invoke('send-campus-code', {
+      body: { email: nextEmail },
+    });
+    if (codeError || (codeData && typeof codeData === 'object' && 'error' in codeData)) {
+      const detail =
+        codeData && typeof codeData === 'object' && 'error' in codeData
+          ? String((codeData as { error?: unknown }).error ?? '')
+          : codeError?.message ?? '';
+      // Account exists; still route to verify so they can resend.
+      console.warn('send-campus-code after signup failed:', detail);
+    }
+
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    router.push({ pathname: '/verify', params: { email: nextEmail } });
   }
 
   async function handleSubmit() {
     const nextEmail = email.trim().toLowerCase();
+    if (mode === 'signup' && !nextEmail.endsWith('.edu')) {
+      Alert.alert('Invalid Email', 'You must use a valid .edu email address to sign up.');
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      return;
+    }
     if (!EMAIL_PATTERN.test(nextEmail)) {
       setError('Enter a valid email address.');
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -73,10 +113,11 @@ export default function AuthView() {
     try {
       if (mode === 'signin') {
         await handleSignIn(nextEmail, password);
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        router.replace('/(tabs)');
       } else {
         await handleSignUp(nextEmail, password);
       }
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: unknown) {
       const message =
         err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
@@ -100,6 +141,7 @@ export default function AuthView() {
         throw new Error(`Could not sign in ${DEV_TEST_EMAIL}. Create that user in Supabase Auth.`);
       }
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      router.replace('/(tabs)');
     } catch (err: unknown) {
       const message =
         err && typeof err === 'object' && 'message' in err && typeof err.message === 'string'
@@ -161,11 +203,12 @@ export default function AuthView() {
           keyboardType="email-address"
           textContentType="emailAddress"
           autoComplete="email"
-          placeholder="you@campus.edu"
+          placeholder="email@university.edu"
           placeholderTextColor="#9CA3AF"
           editable={!submitting}
           style={[
             styles.input,
+            styles.emailInput,
             focusedField === 'email' && styles.inputFocused,
             error ? styles.inputError : null,
             { color: colors.text },
@@ -195,6 +238,17 @@ export default function AuthView() {
             { color: colors.text },
           ]}
         />
+
+        {isSignIn ? (
+          <Pressable
+            onPress={() => router.push('/forgot-password')}
+            hitSlop={8}
+            disabled={submitting}
+            style={styles.forgotRow}
+          >
+            <Text style={styles.forgotText}>Forgot Password?</Text>
+          </Pressable>
+        ) : null}
 
         {error ? <Text style={styles.error}>{error}</Text> : null}
 
@@ -288,9 +342,23 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
     marginBottom: 18,
   },
+  // Override inherited wide letterSpacing (e.g. after returning from password reset).
+  emailInput: {
+    letterSpacing: 0,
+  },
   // iOS stretches secureTextEntry placeholders unless letterSpacing is forced to 0.
   passwordInput: {
     letterSpacing: 0,
+  },
+  forgotRow: {
+    alignSelf: 'flex-end',
+    marginTop: -8,
+    marginBottom: 14,
+  },
+  forgotText: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#FF5A00',
   },
   inputFocused: {
     borderColor: '#FF5A00',

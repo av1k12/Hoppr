@@ -18,7 +18,6 @@ import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
 import SafetySheetModal from '@/components/SafetySheetModal';
-import VerificationModal from '@/components/VerificationModal';
 import { theme } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
@@ -141,7 +140,6 @@ export default function WalkerScreen() {
   const [detourMeters, setDetourMeters] = useState(300);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [verificationVisible, setVerificationVisible] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [activeDelivery, setActiveDelivery] = useState<ActiveDelivery | null>(null);
   const [pickupInput, setPickupInput] = useState('');
@@ -801,14 +799,6 @@ export default function WalkerScreen() {
         return;
       }
 
-      if (profile?.is_verified !== true) {
-        Alert.alert(
-          'Verification required',
-          'A verified campus profile is required before accepting delivery walks.'
-        );
-        return;
-      }
-
       const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
       const originPoint = toEwktPoint(
         currentLocation.coords.longitude,
@@ -1000,12 +990,6 @@ export default function WalkerScreen() {
   async function handleConfirmPickup() {
     if (alertIfOffline(isConnected)) return;
     if (!activeDelivery || activeDelivery.order.status !== 'matched') return;
-
-    if (profile?.is_verified !== true) {
-      Alert.alert('Verification required', 'Campus verification is required before confirming pickup.');
-      setVerificationVisible(true);
-      return;
-    }
 
     if (!pickupPhotoUri) {
       setPhotoError('Capture a photo of the order and receipt before confirming pickup.');
@@ -1247,10 +1231,8 @@ export default function WalkerScreen() {
     }
   }
 
-  const isVerified = profile?.is_verified === true;
-  const canSubmit = isVerified && Boolean(selectedNodeId) && !submitting && !loading && isConnected;
-  const canConfirmPickup =
-    Boolean(pickupPhotoUri) && !updatingOrder && isConnected && profile?.is_verified === true;
+  const canSubmit = Boolean(selectedNodeId) && !submitting && !loading && isConnected;
+  const canConfirmPickup = Boolean(pickupPhotoUri) && !updatingOrder && isConnected;
   const canCompleteDelivery = pickupInput.length === 4 && !updatingOrder && isConnected;
   const isMatched = activeDelivery?.order.status === 'matched';
   const isOnTheWay = activeDelivery?.order.status === 'picked_up';
@@ -1421,7 +1403,7 @@ export default function WalkerScreen() {
       >
         {requesterOrderLocked ? (
           <RoleLockView message="You have an active order. You cannot start a hop until your order is delivered or cancelled." />
-        ) : isVerified && liveWalk && !activeDelivery ? (
+        ) : liveWalk && !activeDelivery ? (
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.liveHeader}>
               <View style={styles.onlineStatus}>
@@ -1469,30 +1451,7 @@ export default function WalkerScreen() {
           </View>
         ) : null}
 
-        {requesterOrderLocked ? null : !isVerified ? (
-          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-            <View style={[styles.iconChip, { backgroundColor: colors.warningSoft }]}>
-              <Ionicons name="shield-checkmark-outline" size={18} color={colors.warning} />
-            </View>
-            <Text style={[styles.sectionLabel, styles.sectionSpaced, { color: colors.text }]}>
-              Campus verification required
-            </Text>
-            <Text style={[styles.unverifiedCopy, { color: colors.muted }]}>
-              A verified campus profile is required before accepting delivery walks. Check-in stays locked until your student status is confirmed.
-            </Text>
-            <TouchableOpacity
-              onPress={() => setVerificationVisible(true)}
-              activeOpacity={0.85}
-              style={[styles.verifyBanner, { backgroundColor: colors.warningSoft, borderColor: colors.warning }]}
-            >
-              <Ionicons name="school-outline" size={18} color={colors.warning} />
-              <Text style={[styles.verifyBannerText, { color: colors.warning }]}>
-                Get Verified to Walk & Earn
-              </Text>
-              <Ionicons name="chevron-forward" size={16} color={colors.warning} />
-            </TouchableOpacity>
-          </View>
-        ) : liveWalk ? null : (
+        {requesterOrderLocked || liveWalk ? null : (
           <>
             <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination dorm</Text>
             <DormPicker
@@ -1556,15 +1515,6 @@ export default function WalkerScreen() {
         )}
       </ScrollView>
       {incomingOfferModal}
-      <VerificationModal
-        visible={verificationVisible}
-        initialEmail={profile?.campus_email || profile?.email}
-        onClose={() => setVerificationVisible(false)}
-        onVerified={(next) => {
-          setProfile(next);
-          setVerificationVisible(false);
-        }}
-      />
       <SafetySheetModal
         visible={safetyVisible}
         role="courier"

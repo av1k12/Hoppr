@@ -54,10 +54,14 @@ type AppStore = {
   email: string | null;
   appearance: AppearancePreference;
   pushNotificationsEnabled: boolean;
+  passwordResetActive: boolean;
+  pendingCampusVerify: boolean;
   hydrate: () => Promise<void>;
   setSession: (user: { id: string; email?: string | null } | null) => void;
   setAppearance: (appearance: AppearancePreference) => Promise<void>;
   setPushNotificationsEnabled: (enabled: boolean) => Promise<void>;
+  setPasswordResetActive: (active: boolean) => void;
+  setPendingCampusVerify: (active: boolean) => void;
   signOut: () => Promise<void>;
 };
 
@@ -67,6 +71,8 @@ export const useAppStore = create<AppStore>((set) => ({
   email: null,
   appearance: 'system',
   pushNotificationsEnabled: true,
+  passwordResetActive: false,
+  pendingCampusVerify: false,
 
   hydrate: async () => {
     const [appearanceValue, pushValue, sessionResult] = await Promise.all([
@@ -103,6 +109,14 @@ export const useAppStore = create<AppStore>((set) => ({
     await writePref(PUSH_KEY, enabled ? 'true' : 'false');
   },
 
+  setPasswordResetActive: (active) => {
+    set({ passwordResetActive: active });
+  },
+
+  setPendingCampusVerify: (active) => {
+    set({ pendingCampusVerify: active });
+  },
+
   signOut: async () => {
     const { error } = await supabase.auth.signOut();
     if (error) throw error;
@@ -112,6 +126,8 @@ export const useAppStore = create<AppStore>((set) => ({
       email: null,
       appearance: 'system',
       pushNotificationsEnabled: true,
+      passwordResetActive: false,
+      pendingCampusVerify: false,
     });
   },
 }));

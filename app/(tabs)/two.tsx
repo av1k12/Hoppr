@@ -665,15 +665,29 @@ export default function RequesterScreen() {
       const nextRestaurants = restaurantsResult.data ?? [];
       const nextNodes = nodesResult.data ?? [];
 
+      let defaultDormId: string | null = null;
+      if (userId) {
+        const { data: profileRow } = await supabase
+          .from('profiles')
+          .select('default_dorm_id')
+          .eq('id', userId)
+          .maybeSingle();
+        defaultDormId = profileRow?.default_dorm_id ?? null;
+      }
+
       setRestaurants(nextRestaurants);
       setNodes(nextNodes);
 
       setSelectedRestaurantId((current) =>
         current && nextRestaurants.some((r) => r.id === current) ? current : null
       );
-      setSelectedDropoffId((current) =>
-        current && nextNodes.some((node) => node.id === current) ? current : null
-      );
+      setSelectedDropoffId((current) => {
+        if (current && nextNodes.some((node) => node.id === current)) return current;
+        if (defaultDormId && nextNodes.some((node) => node.id === defaultDormId)) {
+          return defaultDormId;
+        }
+        return null;
+      });
     } catch (err: any) {
       Alert.alert('Error', 'Failed to load order options: ' + err.message);
     }

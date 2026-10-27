@@ -354,12 +354,9 @@ export default function ProfileScreen() {
   async function confirmSignOut() {
     setSigningOut(true);
     try {
-      await signOut();
-      if (router.canGoBack()) {
-        router.back();
-      } else {
-        router.replace('/(tabs)');
-      }
+      await supabase.auth.signOut();
+      await signOut().catch(() => undefined);
+      router.replace('/login');
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to sign out.');
       setSigningOut(false);
