@@ -138,8 +138,12 @@ export default function OrderHistoryModal({
       if (error) throw error;
 
       const orders = (data ?? []) as Order[];
-      const restaurantIds = [...new Set(orders.map((order) => order.restaurant_id))];
-      const dropoffIds = [...new Set(orders.map((order) => order.dropoff_node_id))];
+      const restaurantIds = [
+        ...new Set(orders.map((order) => order.restaurant_id).filter((id): id is string => Boolean(id))),
+      ];
+      const dropoffIds = [
+        ...new Set(orders.map((order) => order.dropoff_node_id).filter((id): id is string => Boolean(id))),
+      ];
       const walkerIds = [...new Set(orders.map((order) => order.walker_id).filter(Boolean))] as string[];
 
       const [restaurantsResult, nodesResult, walkersResult] = await Promise.all([
@@ -172,8 +176,14 @@ export default function OrderHistoryModal({
       setRows(
         orders.map((order) => ({
           order,
-          restaurantName: restaurantNames.get(order.restaurant_id) ?? 'Restaurant',
-          dropoffName: dropoffNames.get(order.dropoff_node_id) ?? 'Campus dropoff',
+          restaurantName:
+            order.restaurant_name?.trim() ||
+            (order.restaurant_id ? restaurantNames.get(order.restaurant_id) : undefined) ||
+            'Restaurant',
+          dropoffName:
+            order.dropoff_name?.trim() ||
+            (order.dropoff_node_id ? dropoffNames.get(order.dropoff_node_id) : undefined) ||
+            'Campus dropoff',
           walker: order.walker_id ? walkers.get(order.walker_id) ?? null : null,
         }))
       );

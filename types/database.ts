@@ -15,6 +15,7 @@ export interface Profile {
   campus_email?: string | null;
   default_dorm_id?: string | null;
   notifications_enabled?: boolean | null;
+  push_token?: string | null;
   stripe_account_id?: string | null;
   rating_avg: number;
   created_at: string;
@@ -50,7 +51,11 @@ export interface ActiveWalk {
     type: 'Point';
     coordinates: [number, number];
   } | null;
-  destination_node_id: string;
+  destination_node_id?: string | null;
+  destination_name?: string | null;
+  destination_place_id?: string | null;
+  destination_lat?: number | null;
+  destination_lng?: number | null;
   detour_tolerance_meters: number;
   /** walking, or bicycling for bike and electric scooter. */
   travel_mode?: 'walking' | 'bicycling' | null;
@@ -63,8 +68,16 @@ export interface Order {
   id: string;
   requester_id: string;
   walker_id?: string | null;
-  restaurant_id: string;
-  dropoff_node_id: string;
+  restaurant_id?: string | null;
+  dropoff_node_id?: string | null;
+  restaurant_name?: string | null;
+  restaurant_place_id?: string | null;
+  restaurant_lat?: number | null;
+  restaurant_lng?: number | null;
+  dropoff_name?: string | null;
+  dropoff_place_id?: string | null;
+  dropoff_lat?: number | null;
+  dropoff_lng?: number | null;
   pickup_code: string;
   pickup_name?: string | null;
   dropoff_instructions?: string | null;
@@ -79,6 +92,8 @@ export interface Order {
   unattended_dropoff?: boolean | null;
   receipt_photo_url?: string | null;
   matched_at?: string | null;
+  /** Walker ids who released this order and should not be offered it again. */
+  declined_by?: string[] | null;
   rating?: number | null;
   review_comment?: string | null;
   tip_amount?: number | null; // in cents

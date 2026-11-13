@@ -51,8 +51,8 @@ export type CourierDeliveryPanelProps = {
   presentation?: 'screen' | 'sheet';
 };
 
-const DELIVERY_SNAP_POINTS = ['45%', '85%'];
-const SHEET_HANDLE_HEIGHT = 56;
+const DELIVERY_SNAP_POINTS = [280, '85%'] as const;
+const SHEET_HANDLE_HEIGHT = 24;
 
 export default function CourierDeliveryPanel({
   colors,

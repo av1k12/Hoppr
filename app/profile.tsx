@@ -505,7 +505,7 @@ export default function ProfileScreen() {
             ) : null}
             <SettingsRow
               colors={colors}
-              title="Default Dropoff Dorm"
+              title="Default Dropoff Destination"
               icon="home-outline"
               value={defaultDorm}
               expanded={dormOpen}

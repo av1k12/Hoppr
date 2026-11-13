@@ -1,16 +1,17 @@
 import ActiveRouteSheet from '@/components/ActiveRouteSheet';
 import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
-import DormPicker from '@/components/DormPicker';
+import LocationSearchBar, { SelectedLocation } from '@/components/LocationSearchBar';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
 import MapViewContainer from '@/components/MapViewContainer';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
-import { LatLngPoint, parseGeoPoint, toEwktPoint } from '@/lib/geo';
+import { LatLngPoint, toEwktPoint } from '@/lib/geo';
+import { resolveOrderPlaces } from '@/lib/orderPlace';
 import { acceptPendingOrder, findPendingOrderForDropoff } from '@/lib/matching';
 import { alertIfOffline } from '@/lib/network';
-import { notifyChatMessage } from '@/lib/orderNotifications';
+import { notifyChatMessage, notifyRequesterOfRelease, registerExpoPushToken } from '@/lib/orderNotifications';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
@@ -55,7 +56,11 @@ type HopTravelMode = 'walking' | 'bicycling';
 type LiveWalk = {
   id: string;
   expiresAt: string;
-  destinationNodeId: string;
+  destinationNodeId: string | null;
+  destinationName: string;
+  destinationPlaceId: string | null;
+  destinationLat: number | null;
+  destinationLng: number | null;
   detourToleranceMeters: number;
   travelMode: HopTravelMode;
 };
@@ -109,17 +114,14 @@ function deliverySubtitle(status: OrderStatus) {
 }
 
 async function hydrateDelivery(order: Order): Promise<ActiveDelivery> {
-  const [restaurantResult, dropoffResult] = await Promise.all([
-    supabase.from('restaurants').select('name, location').eq('id', order.restaurant_id).single(),
-    supabase.from('campus_nodes').select('name, location').eq('id', order.dropoff_node_id).single(),
-  ]);
+  const places = await resolveOrderPlaces(order);
 
   return {
     order,
-    pickupLocation: restaurantResult.data?.name ?? 'Restaurant',
-    dropoffDestination: dropoffResult.data?.name ?? 'Campus dropoff',
-    pickupPoint: parseGeoPoint(restaurantResult.data?.location),
-    dropoffPoint: parseGeoPoint(dropoffResult.data?.location),
+    pickupLocation: places.restaurant.name,
+    dropoffDestination: places.dropoff.name,
+    pickupPoint: places.restaurant.point,
+    dropoffPoint: places.dropoff.point,
   };
 }
 
@@ -145,7 +147,7 @@ export default function WalkerScreen() {
   const colors = theme[colorScheme];
   const insets = useSafeAreaInsets();
   const [nodes, setNodes] = useState<CampusNode[]>([]);
-  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [destination, setDestination] = useState<SelectedLocation | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
   const [travelMode, setTravelMode] = useState<HopTravelMode>('walking');
   const [loading, setLoading] = useState(true);
@@ -167,7 +169,6 @@ export default function WalkerScreen() {
   const expiringWalkRef = useRef(false);
   const activeDeliveryIdRef = useRef<string | null>(null);
   const declinedOrderIdsRef = useRef<Set<string>>(new Set());
-  const destinationNodeIdRef = useRef<string | null>(null);
   const detourToleranceMetersRef = useRef(300);
   const incomingOfferIdRef = useRef<string | null>(null);
   const trackingWalkIdRef = useRef<string | null>(null);
@@ -247,9 +248,8 @@ export default function WalkerScreen() {
   }, [incomingOffer?.order.id]);
 
   useEffect(() => {
-    destinationNodeIdRef.current = liveWalk?.destinationNodeId ?? null;
     detourToleranceMetersRef.current = liveWalk?.detourToleranceMeters ?? 300;
-  }, [liveWalk?.destinationNodeId, liveWalk?.detourToleranceMeters]);
+  }, [liveWalk?.detourToleranceMeters]);
 
   useEffect(() => {
     if (userId) return;
@@ -257,12 +257,23 @@ export default function WalkerScreen() {
     setLiveWalk(null);
     setWalkRemainingMs(0);
     setIncomingOffer(null);
+    setDestination(null);
     declinedOrderIdsRef.current = new Set();
     setChatVisible(false);
     setProfile(null);
     setPickupInput('');
     setPickupPhotoUri(null);
     setArrivedAtDorm(false);
+  }, [userId]);
+
+  useEffect(() => {
+    if (!userId || !useAppStore.getState().pushNotificationsEnabled) return;
+
+    void (async () => {
+      const token = await registerExpoPushToken();
+      if (!token) return;
+      await supabase.from('profiles').update({ push_token: token }).eq('id', userId);
+    })();
   }, [userId]);
 
   const isLiveDelivery =
@@ -364,17 +375,26 @@ export default function WalkerScreen() {
   }, []);
 
   const loadIncomingOffer = useCallback(async () => {
-    const destinationId = destinationNodeIdRef.current;
-    if (!destinationId || activeDeliveryIdRef.current) {
+    const walk = liveWalkRef.current;
+    if (
+      !walk ||
+      activeDeliveryIdRef.current ||
+      (walk.destinationLat == null && walk.destinationLng == null && !walk.destinationNodeId)
+    ) {
       setIncomingOffer(null);
       return;
     }
 
     try {
       const order = await findPendingOrderForDropoff(
-        destinationId,
+        {
+          nodeId: walk.destinationNodeId,
+          latitude: walk.destinationLat,
+          longitude: walk.destinationLng,
+        },
         detourToleranceMetersRef.current,
-        [...declinedOrderIdsRef.current]
+        [...declinedOrderIdsRef.current],
+        userId
       );
       if (!order) {
         setIncomingOffer(null);
@@ -384,13 +404,13 @@ export default function WalkerScreen() {
     } catch (error: any) {
       console.warn('Failed to load pending dropoff orders:', error?.message);
     }
-  }, [presentIncomingOffer]);
+  }, [presentIncomingOffer, userId]);
 
   const releaseCancelledDelivery = useCallback(async () => {
     clearActiveDeliveryLocal();
     Alert.alert(
       'Order cancelled by requester',
-      'This delivery was cancelled. Looking for new nearby orders.'
+      'If you already picked it up, enjoy the free food!'
     );
 
     const walk = liveWalkRef.current;
@@ -548,16 +568,20 @@ export default function WalkerScreen() {
   }, [realtimeEpoch, handleIncomingOrderUpdate]);
 
   useEffect(() => {
-    const destinationId = liveWalk?.destinationNodeId;
-    if (!destinationId || activeDelivery) {
+    const hasDestination =
+      liveWalk?.destinationLat != null ||
+      liveWalk?.destinationLng != null ||
+      Boolean(liveWalk?.destinationNodeId);
+    if (!liveWalk || !hasDestination || activeDelivery) {
       setIncomingOffer(null);
       return;
     }
 
     void loadIncomingOffer();
 
+    const destinationKey = liveWalk.destinationPlaceId || liveWalk.destinationNodeId || liveWalk.id;
     const channel = supabase
-      .channel(`walker-pending-orders-${destinationId}-${realtimeEpoch}`)
+      .channel(`walker-pending-orders-${destinationKey}-${realtimeEpoch}`)
       .on(
         'postgres_changes',
         {
@@ -583,6 +607,9 @@ export default function WalkerScreen() {
     };
   }, [
     liveWalk?.destinationNodeId,
+    liveWalk?.destinationPlaceId,
+    liveWalk?.destinationLat,
+    liveWalk?.destinationLng,
     liveWalk?.id,
     activeDelivery,
     realtimeEpoch,
@@ -633,11 +660,7 @@ export default function WalkerScreen() {
         .select('id, name, location');
 
       if (error) throw error;
-      const nextNodes = data ?? [];
-      setNodes(nextNodes);
-      setSelectedNodeId((current) =>
-        current && nextNodes.some((node) => node.id === current) ? current : null
-      );
+      setNodes(data ?? []);
     } catch (err: any) {
       Alert.alert('Error', 'Failed to fetch campus locations: ' + err.message);
     }
@@ -713,7 +736,9 @@ export default function WalkerScreen() {
 
     const { data, error } = await supabase
       .from('active_walks')
-      .select('id, expires_at, destination_node_id, detour_tolerance_meters, is_matched, travel_mode')
+      .select(
+        'id, expires_at, destination_node_id, destination_name, destination_place_id, destination_lat, destination_lng, detour_tolerance_meters, is_matched, travel_mode'
+      )
       .eq('walker_id', userData.user.id)
       .eq('is_matched', false)
       .gt('expires_at', new Date().toISOString())
@@ -733,12 +758,24 @@ export default function WalkerScreen() {
 
     const walk = data as Pick<
       ActiveWalk,
-      'id' | 'expires_at' | 'destination_node_id' | 'detour_tolerance_meters' | 'travel_mode'
+      | 'id'
+      | 'expires_at'
+      | 'destination_node_id'
+      | 'destination_name'
+      | 'destination_place_id'
+      | 'destination_lat'
+      | 'destination_lng'
+      | 'detour_tolerance_meters'
+      | 'travel_mode'
     >;
     setLiveWalk({
       id: walk.id,
       expiresAt: walk.expires_at,
-      destinationNodeId: walk.destination_node_id,
+      destinationNodeId: walk.destination_node_id ?? null,
+      destinationName: walk.destination_name?.trim() || '',
+      destinationPlaceId: walk.destination_place_id ?? null,
+      destinationLat: walk.destination_lat ?? null,
+      destinationLng: walk.destination_lng ?? null,
       detourToleranceMeters: Math.round(walk.detour_tolerance_meters),
       travelMode: normalizeTravelMode(walk.travel_mode),
     });
@@ -746,8 +783,8 @@ export default function WalkerScreen() {
 
   async function handleStartWalk() {
     if (alertIfOffline(isConnected)) return;
-    if (!selectedNodeId) {
-      Alert.alert('Selection Required', 'Please choose a destination dorm.');
+    if (!destination) {
+      Alert.alert('Selection Required', 'Search for where you are heading.');
       return;
     }
 
@@ -785,13 +822,16 @@ export default function WalkerScreen() {
           walker_id: userData.user.id,
           origin: originPoint,
           current_location: originPoint,
-          destination_node_id: selectedNodeId,
+          destination_name: destination.name,
+          destination_place_id: destination.placeId,
+          destination_lat: destination.lat,
+          destination_lng: destination.lng,
           detour_tolerance_meters: Math.round(detourMeters),
           travel_mode: travelMode,
           expires_at: expiresAt,
           is_matched: false,
         })
-        .select('id, expires_at, destination_node_id, travel_mode')
+        .select('id, expires_at, travel_mode')
         .single();
 
       if (insertError) throw insertError;
@@ -799,7 +839,11 @@ export default function WalkerScreen() {
       setLiveWalk({
         id: walk.id,
         expiresAt: walk.expires_at,
-        destinationNodeId: walk.destination_node_id,
+        destinationNodeId: null,
+        destinationName: destination.name,
+        destinationPlaceId: destination.placeId,
+        destinationLat: destination.lat,
+        destinationLng: destination.lng,
         detourToleranceMeters: Math.round(detourMeters),
         travelMode: normalizeTravelMode(walk.travel_mode),
       });
@@ -932,19 +976,59 @@ export default function WalkerScreen() {
   async function confirmReleaseOrder() {
     if (!activeDelivery) return;
 
+    const orderId = activeDelivery.order.id;
+    const requesterId = activeDelivery.order.requester_id;
     setUpdatingOrder(true);
     try {
-      const { error } = await supabase
+      const { data: userData } = await supabase.auth.getUser();
+      const currentUserId = userData?.user?.id;
+      if (!currentUserId) {
+        Alert.alert('Authentication', 'Sign in is required to release this order.');
+        return;
+      }
+
+      declinedOrderIdsRef.current.add(orderId);
+
+      const { data: existing } = await supabase
+        .from('orders')
+        .select('declined_by')
+        .eq('id', orderId)
+        .maybeSingle();
+
+      const prior = Array.isArray(existing?.declined_by) ? existing.declined_by : [];
+      const updatedDeclines = prior.includes(currentUserId) ? prior : [...prior, currentUserId];
+
+      let { error } = await supabase
         .from('orders')
         .update({
           status: 'pending_match',
           walker_id: null,
           matched_at: null,
+          declined_by: updatedDeclines,
         })
-        .eq('id', activeDelivery.order.id)
+        .eq('id', orderId)
         .eq('status', 'matched');
 
+      if (
+        error &&
+        isMissingColumnError(error) &&
+        (error.message ?? '').toLowerCase().includes('declined_by')
+      ) {
+        const retry = await supabase
+          .from('orders')
+          .update({
+            status: 'pending_match',
+            walker_id: null,
+            matched_at: null,
+          })
+          .eq('id', orderId)
+          .eq('status', 'matched');
+        error = retry.error;
+      }
+
       if (error) throw error;
+
+      void notifyRequesterOfRelease(requesterId);
 
       if (liveWalk) {
         await supabase.from('active_walks').update({ is_matched: false }).eq('id', liveWalk.id);
@@ -1204,7 +1288,7 @@ export default function WalkerScreen() {
     }
   }
 
-  const canSubmit = Boolean(selectedNodeId) && !submitting && !loading && isConnected;
+  const canSubmit = Boolean(destination) && !submitting && !loading && isConnected;
   const canConfirmPickup = Boolean(pickupPhotoUri) && !updatingOrder && isConnected;
   const canCompleteDelivery = pickupInput.length === 4 && !updatingOrder && isConnected;
   const isMatched = activeDelivery?.order.status === 'matched';
@@ -1214,7 +1298,7 @@ export default function WalkerScreen() {
     (activeDelivery?.order.status === 'picked_up' && arrivedAtDorm);
   const isOnline = Boolean(liveWalk && !activeDelivery);
   const destinationNode = nodes.find((node) => node.id === liveWalk?.destinationNodeId);
-  const onlineDestinationName = destinationNode?.name ?? 'campus';
+  const onlineDestinationName = liveWalk?.destinationName?.trim() || destinationNode?.name || 'campus';
   const contentStyle = [
     styles.content,
     { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
@@ -1321,7 +1405,7 @@ export default function WalkerScreen() {
           dropoff={activeDelivery?.dropoffPoint ?? null}
           walker={courierPoint}
           pickupTitle="Restaurant"
-          dropoffTitle="Drop-off Dorm"
+          dropoffTitle="Dropoff destination"
           colors={colors}
           variant="fullscreen"
           bottomPadding={activeDelivery ? 420 : 360}
@@ -1420,19 +1504,20 @@ export default function WalkerScreen() {
       </View>
 
       <ScrollView
-          style={[styles.screen, { backgroundColor: colors.background }]}
-          contentContainerStyle={contentStyle}
+          style={[styles.screen, styles.orderScroll, { backgroundColor: colors.background }]}
+          contentContainerStyle={[contentStyle, styles.orderFormContent]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           alwaysBounceVertical
           refreshControl={refreshControl}
         >
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination dorm</Text>
-          <DormPicker
-            nodes={nodes}
-            selectedId={selectedNodeId}
-            onSelect={setSelectedNodeId}
-          />
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Where are you heading?</Text>
+          <View style={styles.placeSearch}>
+            <LocationSearchBar
+              placeholder="Where are you heading?"
+              onLocationSelect={setDestination}
+            />
+          </View>
 
           <Text style={[styles.sectionLabel, { color: colors.text }]}>How are you getting there?</Text>
           <View style={styles.modeRow}>
@@ -1592,6 +1677,16 @@ const styles = StyleSheet.create({
   },
   content: {
     paddingHorizontal: 20,
+  },
+  orderScroll: {
+    overflow: 'visible',
+  },
+  orderFormContent: {
+    overflow: 'visible',
+  },
+  placeSearch: {
+    zIndex: 50,
+    overflow: 'visible',
   },
   centered: {
     flex: 1,

@@ -358,14 +358,14 @@ export default function SafetySheetModal({
               style={[
                 styles.headerIcon,
                 {
-                  backgroundColor: isCourier ? colors.errorSoft : colors.accentSoft,
+                  backgroundColor: isCourier ? colors.error : colors.accentSoft,
                 },
               ]}
             >
               <Ionicons
                 name={isCourier ? 'shield-checkmark' : 'help-buoy'}
                 size={18}
-                color={isCourier ? colors.error : colors.accent}
+                color={isCourier ? '#FFFFFF' : colors.accent}
               />
             </View>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>
@@ -549,7 +549,7 @@ export default function SafetySheetModal({
                 </Text>
                 {SAFETY_REMINDERS.map((item) => (
                   <View key={item} style={styles.reminderRow}>
-                    <Ionicons name="checkmark-circle" size={15} color={colors.success} />
+                    <Text style={styles.reminderBullet}>{'\u2022'}</Text>
                     <Text style={styles.reminderText}>{item}</Text>
                   </View>
                 ))}
@@ -586,15 +586,16 @@ export function SafetyHeaderButton({
         {
           width: size,
           height: size,
-          backgroundColor: isHelp ? colors.infoSoft : colors.errorSoft,
+          backgroundColor: isHelp ? colors.infoSoft : colors.error,
           borderColor: isHelp ? colors.info : colors.error,
         },
+        isHelp ? null : styles.safetyIconSolid,
       ]}
     >
       <Ionicons
         name={isHelp ? 'help-buoy-outline' : 'shield-outline'}
         size={Math.round(size * 0.45)}
-        color={isHelp ? colors.info : colors.error}
+        color={isHelp ? colors.info : '#FFFFFF'}
       />
     </TouchableOpacity>
   );
@@ -652,7 +653,9 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   emergencyBanner: {
-    backgroundColor: '#FFF5F5',
+    backgroundColor: '#F4F4F5',
+    borderWidth: 1,
+    borderColor: '#E5E7EB',
     borderRadius: 16,
     padding: 14,
     marginBottom: 20,
@@ -795,8 +798,13 @@ const styles = StyleSheet.create({
   reminderRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    gap: 8,
     marginBottom: 14,
+  },
+  reminderBullet: {
+    fontSize: 16,
+    color: '#3F3F46',
+    marginRight: 8,
+    lineHeight: 20,
   },
   reminderText: {
     flex: 1,
@@ -811,5 +819,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  safetyIconSolid: {
+    borderWidth: 0,
   },
 });

@@ -1,28 +1,31 @@
 import CachedImage from '@/components/CachedImage';
-import DormPicker from '@/components/DormPicker';
+import LocationSearchBar, { SelectedLocation } from '@/components/LocationSearchBar';
 import MapViewContainer from '@/components/MapViewContainer';
 import OrderTrackingSheet from '@/components/OrderTrackingSheet';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
-import RestaurantSearch from '@/components/RestaurantSearch';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
-import { parseGeoPoint } from '@/lib/geo';
+import { LatLngPoint } from '@/lib/geo';
+import { resolveOrderPlaces } from '@/lib/orderPlace';
 import { alertIfOffline } from '@/lib/network';
 import {
   configureOrderNotifications,
   ensureNotificationPermissions,
   notifyChatMessage,
+  notifyCourierOfCancellation,
   notifyOrderStatusChange,
+  notifyUnattendedDoorDrop,
+  registerExpoPushToken,
 } from '@/lib/orderNotifications';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useAppStore } from '@/stores/app';
-import { CampusNode, Order, OrderMessage, OrderStatus, Restaurant } from '@/types/database';
+import { Order, OrderMessage, OrderStatus } from '@/types/database';
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
-import SafetySheetModal from '@/components/SafetySheetModal';
+import SafetySheetModal, { SafetyHeaderButton } from '@/components/SafetySheetModal';
 import { theme, ThemeColors } from '@/constants/Colors';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { Ionicons } from '@expo/vector-icons';
@@ -157,22 +160,19 @@ type ActiveOrderView = {
   order: Order;
   restaurantName: string;
   dropoffName: string;
-  restaurantPoint: ReturnType<typeof parseGeoPoint>;
-  dropoffPoint: ReturnType<typeof parseGeoPoint>;
+  restaurantPoint: LatLngPoint | null;
+  dropoffPoint: LatLngPoint | null;
 };
 
 async function hydrateActiveOrder(order: Order): Promise<ActiveOrderView> {
-  const [restaurantResult, dropoffResult] = await Promise.all([
-    supabase.from('restaurants').select('name, location').eq('id', order.restaurant_id).single(),
-    supabase.from('campus_nodes').select('name, location').eq('id', order.dropoff_node_id).single(),
-  ]);
+  const places = await resolveOrderPlaces(order);
 
   return {
     order,
-    restaurantName: restaurantResult.data?.name ?? 'Restaurant',
-    dropoffName: dropoffResult.data?.name ?? 'Campus dropoff',
-    restaurantPoint: parseGeoPoint(restaurantResult.data?.location),
-    dropoffPoint: parseGeoPoint(dropoffResult.data?.location),
+    restaurantName: places.restaurant.name,
+    dropoffName: places.dropoff.name,
+    restaurantPoint: places.restaurant.point,
+    dropoffPoint: places.dropoff.point,
   };
 }
 
@@ -250,10 +250,8 @@ export default function RequesterScreen() {
   const isDark = colorScheme === 'dark';
   const insets = useSafeAreaInsets();
 
-  const [restaurants, setRestaurants] = useState<Restaurant[]>([]);
-  const [nodes, setNodes] = useState<CampusNode[]>([]);
-  const [selectedRestaurantId, setSelectedRestaurantId] = useState<string | null>(null);
-  const [selectedDropoffId, setSelectedDropoffId] = useState<string | null>(null);
+  const [restaurantPlace, setRestaurantPlace] = useState<SelectedLocation | null>(null);
+  const [dropoffPlace, setDropoffPlace] = useState<SelectedLocation | null>(null);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
@@ -281,6 +279,7 @@ export default function RequesterScreen() {
   const [cancelling, setCancelling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
+  const acknowledgedDropoffIds = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     activeOrderRef.current = activeOrder;
@@ -302,6 +301,16 @@ export default function RequesterScreen() {
     if (!activeOrder) return;
     void ensureNotificationPermissions();
   }, [activeOrder?.order.id]);
+
+  useEffect(() => {
+    if (!userId || !useAppStore.getState().pushNotificationsEnabled) return;
+
+    void (async () => {
+      const token = await registerExpoPushToken();
+      if (!token) return;
+      await supabase.from('profiles').update({ push_token: token }).eq('id', userId);
+    })();
+  }, [userId]);
 
   const checkoutSheetRef = useRef<BottomSheet>(null);
   const checkoutOpenedRef = useRef(false);
@@ -349,13 +358,14 @@ export default function RequesterScreen() {
     clearReceiptPhoto();
     setCourierArrived(false);
     setCancelling(false);
-    setSelectedRestaurantId(null);
-    setSelectedDropoffId(null);
+    setRestaurantPlace(null);
+    setDropoffPlace(null);
     resetFeedbackForm();
   }, [userId]);
 
   const applyIncomingOrder = useCallback(async (next: Order) => {
     if (!next?.id) return;
+    if (acknowledgedDropoffIds.current.has(next.id)) return;
 
     if (next.status === 'cancelled') {
       setChatVisible(false);
@@ -367,12 +377,17 @@ export default function RequesterScreen() {
 
     const current = activeOrderRef.current;
     const sameOrder = Boolean(current && current.order.id === next.id);
+    // A slower poll can arrive after the door-drop update and would wipe tracking.
+    if (sameOrder && current && isUnattendedDoorDrop(current.order) && !isUnattendedDoorDrop(next)) {
+      return;
+    }
     if (
       sameOrder &&
       current &&
       current.order.status === next.status &&
       current.order.walker_id === next.walker_id &&
-      current.order.dropoff_photo_url === next.dropoff_photo_url
+      current.order.dropoff_photo_url === next.dropoff_photo_url &&
+      Boolean(current.order.unattended_dropoff) === Boolean(next.unattended_dropoff)
     ) {
       return;
     }
@@ -388,6 +403,8 @@ export default function RequesterScreen() {
     }
 
     const previousStatus = sameOrder && current ? current.order.status : undefined;
+    const becameUnattended =
+      isUnattendedDoorDrop(next) && !(sameOrder && current && isUnattendedDoorDrop(current.order));
     const becameMatched = next.status === 'matched' && previousStatus !== 'matched';
     const becamePickedUp = next.status === 'picked_up' && previousStatus !== 'picked_up';
     const becameArrived = next.status === 'arrived' && previousStatus !== 'arrived';
@@ -404,22 +421,57 @@ export default function RequesterScreen() {
     if (becameArrived) {
       setCourierArrived(true);
     }
+    if (next.status === 'pending_match' && previousStatus && previousStatus !== 'pending_match') {
+      setCourierArrived(false);
+    }
+
+    if (becameUnattended) {
+      void notifyUnattendedDoorDrop(useAppStore.getState().pushNotificationsEnabled);
+    }
 
     if (previousStatus !== next.status) {
+      const knownRestaurant = sameOrder && current ? current.restaurantName.trim() : '';
+      let restaurantName = knownRestaurant || next.restaurant_name?.trim() || null;
+      if (next.status === 'matched' && !restaurantName && next.restaurant_id) {
+        const { data } = await supabase
+          .from('restaurants')
+          .select('name')
+          .eq('id', next.restaurant_id)
+          .maybeSingle();
+        restaurantName = data?.name?.trim() || null;
+      }
       void notifyOrderStatusChange(
         previousStatus,
         next.status,
-        useAppStore.getState().pushNotificationsEnabled
+        useAppStore.getState().pushNotificationsEnabled,
+        restaurantName
       );
     }
 
+    const incoming: Order =
+      next.status === 'pending_match'
+        ? { ...next, walker_id: null, matched_at: null }
+        : {
+            ...next,
+            unattended_dropoff:
+              next.unattended_dropoff ?? (sameOrder ? current?.order.unattended_dropoff : next.unattended_dropoff),
+            dropoff_photo_url:
+              next.dropoff_photo_url ??
+              (sameOrder ? current?.order.dropoff_photo_url ?? null : next.dropoff_photo_url),
+          };
+
     if (sameOrder) {
       setActiveOrder((existing) => {
-        if (!existing || existing.order.id !== next.id) return existing;
-        return { ...existing, order: { ...existing.order, ...next } };
+        if (acknowledgedDropoffIds.current.has(incoming.id)) {
+          return existing?.order.id === incoming.id ? null : existing;
+        }
+        if (!existing || existing.order.id !== incoming.id) return existing;
+        return { ...existing, order: { ...existing.order, ...incoming } };
       });
     }
-    setActiveOrder(await hydrateActiveOrder(next));
+    const hydrated = await hydrateActiveOrder(incoming);
+    if (acknowledgedDropoffIds.current.has(incoming.id)) return;
+    setActiveOrder(hydrated);
   }, []);
 
   const fetchActiveOrder = useCallback(async (options?: { silent?: boolean }) => {
@@ -447,12 +499,30 @@ export default function RequesterScreen() {
       return;
     }
 
-    setActiveOrder((current) => (current?.order.status === 'delivered' ? current : null));
+    const current = activeOrderRef.current;
+    if (current?.order.id && !acknowledgedDropoffIds.current.has(current.order.id)) {
+      const { data: latest } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('id', current.order.id)
+        .maybeSingle();
+
+      if (latest && isUnattendedDoorDrop(latest as Order)) {
+        await applyIncomingOrder(latest as Order);
+        return;
+      }
+    }
+
+    setActiveOrder((existing) => {
+      if (!existing) return null;
+      if (acknowledgedDropoffIds.current.has(existing.order.id)) return null;
+      if (isUnattendedDoorDrop(existing.order)) return existing;
+      return existing.order.status === 'delivered' ? existing : null;
+    });
   }, [applyIncomingOrder]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadCatalog();
       void fetchActiveOrder({ silent: true });
     }, [fetchActiveOrder])
   );
@@ -460,6 +530,8 @@ export default function RequesterScreen() {
   const handleOrderRealtime = useCallback(
     (payload: RealtimePostgresChangesPayload<Order>) => {
       const next = payload.new as Order;
+      if (!next?.id || acknowledgedDropoffIds.current.has(next.id)) return;
+      // Unattended door drops stay on the tracking screen until the customer confirms.
       void applyIncomingOrder(next);
     },
     [applyIncomingOrder]
@@ -599,65 +671,16 @@ export default function RequesterScreen() {
 
   async function bootstrap() {
     try {
-      await Promise.all([loadCatalog(), fetchActiveOrder()]);
+      await fetchActiveOrder();
     } finally {
       setLoading(false);
-    }
-  }
-
-  async function loadCatalog() {
-    try {
-      const [restaurantsResult, nodesResult] = await Promise.all([
-        supabase
-          .from('restaurants')
-          .select('id, name, location, is_active')
-          .eq('is_active', true)
-          .order('name'),
-        supabase.from('campus_nodes').select('id, name, location').order('name'),
-      ]);
-
-      if (restaurantsResult.error) throw restaurantsResult.error;
-      if (nodesResult.error) throw nodesResult.error;
-
-      const nextRestaurants = restaurantsResult.data ?? [];
-      const nextNodes = nodesResult.data ?? [];
-
-      let defaultDormId: string | null = null;
-      if (userId) {
-        const { data: profileRow } = await supabase
-          .from('profiles')
-          .select('default_dorm_id')
-          .eq('id', userId)
-          .maybeSingle();
-        defaultDormId = profileRow?.default_dorm_id ?? null;
-      }
-
-      setRestaurants(nextRestaurants);
-      setNodes(nextNodes);
-
-      setSelectedRestaurantId((current) =>
-        current && nextRestaurants.some((r) => r.id === current) ? current : null
-      );
-      setSelectedDropoffId((current) => {
-        if (current && nextNodes.some((node) => node.id === current)) return current;
-        if (defaultDormId && nextNodes.some((node) => node.id === defaultDormId)) {
-          return defaultDormId;
-        }
-        return null;
-      });
-    } catch (err: any) {
-      Alert.alert('Error', 'Failed to load order options: ' + err.message);
     }
   }
 
   async function handleRefresh() {
     setRefreshing(true);
     try {
-      if (activeOrderRef.current) {
-        await fetchActiveOrder();
-      } else {
-        await Promise.all([loadCatalog(), fetchActiveOrder()]);
-      }
+      await fetchActiveOrder();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } finally {
       setRefreshing(false);
@@ -753,8 +776,8 @@ export default function RequesterScreen() {
 
   async function openCheckout() {
     if (alertIfOffline(isConnected)) return;
-    if (!selectedRestaurantId || !selectedDropoffId) {
-      Alert.alert('Selection Required', 'Please choose a restaurant and a dropoff dorm.');
+    if (!restaurantPlace || !dropoffPlace) {
+      Alert.alert('Selection Required', 'Search for a restaurant and a dropoff location.');
       return;
     }
     if (!pickupName.trim()) {
@@ -784,8 +807,8 @@ export default function RequesterScreen() {
 
   async function handleMockPay() {
     if (alertIfOffline(isConnected)) return;
-    if (!selectedRestaurantId || !selectedDropoffId) {
-      Alert.alert('Selection Required', 'Please choose a restaurant and a dropoff dorm.');
+    if (!restaurantPlace || !dropoffPlace) {
+      Alert.alert('Selection Required', 'Search for a restaurant and a dropoff location.');
       return;
     }
 
@@ -821,8 +844,14 @@ export default function RequesterScreen() {
         .from('orders')
         .insert({
           requester_id: userData.user.id,
-          restaurant_id: selectedRestaurantId,
-          dropoff_node_id: selectedDropoffId,
+          restaurant_name: restaurantPlace.name,
+          restaurant_place_id: restaurantPlace.placeId,
+          restaurant_lat: restaurantPlace.lat,
+          restaurant_lng: restaurantPlace.lng,
+          dropoff_name: dropoffPlace.name,
+          dropoff_place_id: dropoffPlace.placeId,
+          dropoff_lat: dropoffPlace.lat,
+          dropoff_lng: dropoffPlace.lng,
           pickup_code: pickupCode,
           pickup_name: nameOnBag,
           status: 'pending_match',
@@ -839,6 +868,8 @@ export default function RequesterScreen() {
 
       const created = order as Order;
       setCheckoutVisible(false);
+      setRestaurantPlace(null);
+      setDropoffPlace(null);
       setPickupName('');
       setDropoffInstructions('');
       clearReceiptPhoto();
@@ -869,6 +900,17 @@ export default function RequesterScreen() {
   function handleSkipFeedback() {
     resetFeedbackForm();
     setActiveOrder(null);
+  }
+
+  function handleAcknowledgeDropoff() {
+    const orderId = activeOrderRef.current?.order.id;
+    if (!orderId || acknowledgedDropoffIds.current.has(orderId)) return;
+
+    acknowledgedDropoffIds.current.add(orderId);
+    setChatVisible(false);
+    setSafetyVisible(false);
+    setCourierArrived(false);
+    setActiveOrder((current) => (current?.order.id === orderId ? null : current));
   }
 
   async function handleSubmitFeedback() {
@@ -943,6 +985,11 @@ export default function RequesterScreen() {
         throw new Error('This order could not be cancelled. It may already be delivered or cancelled.');
       }
 
+      const courierId = activeOrder.order.walker_id;
+      if (courierId) {
+        void notifyCourierOfCancellation(courierId);
+      }
+
       setChatVisible(false);
       setSafetyVisible(false);
       setCourierArrived(false);
@@ -955,8 +1002,8 @@ export default function RequesterScreen() {
   }
 
   const canSubmit =
-    Boolean(selectedRestaurantId) &&
-    Boolean(selectedDropoffId) &&
+    Boolean(restaurantPlace) &&
+    Boolean(dropoffPlace) &&
     pickupName.trim().length > 0 &&
     Boolean(receiptPhotoUrl) &&
     !uploadingReceipt &&
@@ -1217,7 +1264,11 @@ export default function RequesterScreen() {
             onOpenChat={openChat}
             onOpenSafety={openSafety}
             onCancel={handleCancelRequest}
+            onConfirmDropoff={handleAcknowledgeDropoff}
           />
+          <View pointerEvents="box-none" style={[styles.safetyFloat, { top: insets.top + 8 }]}>
+            <SafetyHeaderButton onPress={openSafety} size={40} />
+          </View>
         </View>
         <OrderChatModal
           orderId={activeOrder.order.id}
@@ -1236,41 +1287,37 @@ export default function RequesterScreen() {
 
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
-    <View style={styles.pageHeader}>
-      <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-        Deliver to Your Dorm
-      </Text>
-      <ProfileHeaderButton />
-    </View>
     <ScrollView
-      style={[styles.screen, { backgroundColor: colors.background }]}
-      contentContainerStyle={contentStyle}
+      style={[styles.screen, styles.orderScroll, { backgroundColor: '#FFFFFF' }]}
+      contentContainerStyle={[contentStyle, styles.orderFormContent]}
       keyboardShouldPersistTaps="handled"
       showsVerticalScrollIndicator={false}
       alwaysBounceVertical
       refreshControl={refreshControl}
     >
       <>
+      <View style={[styles.pageHeader, styles.orderFormHeader]}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+          Deliver to Your Dorm
+        </Text>
+        <ProfileHeaderButton />
+      </View>
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
-      <RestaurantSearch
-        restaurants={restaurants}
-        selectedId={selectedRestaurantId}
-        onSelect={setSelectedRestaurantId}
-      />
+      <View style={styles.placeSearch}>
+        <LocationSearchBar placeholder="Search restaurants" onLocationSelect={setRestaurantPlace} />
+      </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff dorm</Text>
-      <DormPicker
-        nodes={nodes}
-        selectedId={selectedDropoffId}
-        onSelect={setSelectedDropoffId}
-      />
+      <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff destination</Text>
+      <View style={styles.placeSearchDropoff}>
+        <LocationSearchBar placeholder="Search dorms" onLocationSelect={setDropoffPlace} />
+      </View>
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Pickup name</Text>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
           value={pickupName}
           onChangeText={setPickupName}
-          placeholder="e.g., John D. (as placed on Chipotle app)"
+          placeholder="e.g., John D. (as placed on restaurant app)"
           placeholderTextColor={colors.hint}
           autoCapitalize="words"
           autoCorrect={false}
@@ -1452,25 +1499,48 @@ export default function RequesterScreen() {
               activeOpacity={0.85}
               style={[
                 styles.methodRow,
-                {
-                  backgroundColor: paymentMethod === 'apple_pay' ? colors.accentSoft : '#FFFFFF',
-                  borderColor: paymentMethod === 'apple_pay' ? colors.accent : colors.border,
-                },
+                paymentMethod === 'apple_pay'
+                  ? styles.methodRowSelected
+                  : { backgroundColor: '#FFFFFF', borderColor: colors.border },
               ]}
             >
-              <View style={[styles.iconChip, { backgroundColor: colors.inputBg }]}>
-                <Ionicons name="logo-apple" size={18} color={colors.text} />
+              <View
+                style={[
+                  styles.iconChip,
+                  {
+                    backgroundColor:
+                      paymentMethod === 'apple_pay' ? 'rgba(255,255,255,0.22)' : colors.inputBg,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="logo-apple"
+                  size={18}
+                  color={paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.text}
+                />
               </View>
               <View style={styles.methodCopy}>
-                <Text style={[styles.methodTitle, { color: colors.text }]}>Apple Pay</Text>
-                <Text style={[styles.methodSubtitle, { color: colors.muted }]}>
+                <Text
+                  style={[
+                    styles.methodTitle,
+                    { color: paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.text },
+                  ]}
+                >
+                  Apple Pay
+                </Text>
+                <Text
+                  style={[
+                    styles.methodSubtitle,
+                    { color: paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.muted },
+                  ]}
+                >
                   Instant checkout · mock
                 </Text>
               </View>
               <Ionicons
                 name={paymentMethod === 'apple_pay' ? 'checkmark-circle' : 'ellipse-outline'}
                 size={20}
-                color={paymentMethod === 'apple_pay' ? colors.accent : colors.hint}
+                color={paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.hint}
               />
             </TouchableOpacity>
             <TouchableOpacity
@@ -1478,25 +1548,48 @@ export default function RequesterScreen() {
               activeOpacity={0.85}
               style={[
                 styles.methodRow,
-                {
-                  backgroundColor: paymentMethod === 'test_card' ? colors.accentSoft : '#FFFFFF',
-                  borderColor: paymentMethod === 'test_card' ? colors.accent : colors.border,
-                },
+                paymentMethod === 'test_card'
+                  ? styles.methodRowSelected
+                  : { backgroundColor: '#FFFFFF', borderColor: colors.border },
               ]}
             >
-              <View style={[styles.iconChip, { backgroundColor: colors.inputBg }]}>
-                <Ionicons name="card-outline" size={18} color={colors.text} />
+              <View
+                style={[
+                  styles.iconChip,
+                  {
+                    backgroundColor:
+                      paymentMethod === 'test_card' ? 'rgba(255,255,255,0.22)' : colors.inputBg,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="card-outline"
+                  size={18}
+                  color={paymentMethod === 'test_card' ? '#FFFFFF' : colors.text}
+                />
               </View>
               <View style={styles.methodCopy}>
-                <Text style={[styles.methodTitle, { color: colors.text }]}>Test Card</Text>
-                <Text style={[styles.methodSubtitle, { color: colors.muted }]}>
+                <Text
+                  style={[
+                    styles.methodTitle,
+                    { color: paymentMethod === 'test_card' ? '#FFFFFF' : colors.text },
+                  ]}
+                >
+                  Test Card
+                </Text>
+                <Text
+                  style={[
+                    styles.methodSubtitle,
+                    { color: paymentMethod === 'test_card' ? '#FFFFFF' : colors.muted },
+                  ]}
+                >
                   Visa •••• 4242
                 </Text>
               </View>
               <Ionicons
                 name={paymentMethod === 'test_card' ? 'checkmark-circle' : 'ellipse-outline'}
                 size={20}
-                color={paymentMethod === 'test_card' ? colors.accent : colors.hint}
+                color={paymentMethod === 'test_card' ? '#FFFFFF' : colors.hint}
               />
             </TouchableOpacity>
 
@@ -1556,14 +1649,36 @@ const styles = StyleSheet.create({
     gap: 12,
     backgroundColor: '#FFFFFF',
   },
+  orderFormHeader: {
+    paddingHorizontal: 0,
+  },
   screen: {
     flex: 1,
   },
   trackingScreen: {
     flex: 1,
   },
+  safetyFloat: {
+    position: 'absolute',
+    left: 16,
+    zIndex: 20,
+  },
   content: {
     paddingHorizontal: 20,
+  },
+  orderScroll: {
+    overflow: 'visible',
+  },
+  orderFormContent: {
+    overflow: 'visible',
+  },
+  placeSearch: {
+    zIndex: 50,
+    overflow: 'visible',
+  },
+  placeSearchDropoff: {
+    zIndex: 40,
+    overflow: 'visible',
   },
   centered: {
     flex: 1,
@@ -1910,6 +2025,10 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     marginBottom: 10,
+  },
+  methodRowSelected: {
+    backgroundColor: '#FF5A1F',
+    borderWidth: 0,
   },
   methodCopy: {
     flex: 1,

@@ -4,7 +4,19 @@ import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { OrderStatus } from '@/types/database';
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useRef, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  Extrapolation,
+  interpolate,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -14,6 +26,150 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+
+/** Handle is 24px. These stop at the timeline, then at the radar label. */
+const SEARCHING_SNAP_POINTS = [120, 292];
+const SHEET_HANDLE_HEIGHT = 24;
+const SHEET_CONTENT_PADDING_TOP = 4;
+const SLIDE_TRACK_HEIGHT = 60;
+const SLIDE_THUMB = 52;
+const SLIDE_MARGIN = 4;
+
+function slideLimit(track: number) {
+  'worklet';
+  return Math.max(0, track - SLIDE_THUMB - SLIDE_MARGIN * 2);
+}
+
+function SlideToConfirm({ onConfirm }: { onConfirm: () => void }) {
+  const onConfirmRef = useRef(onConfirm);
+  onConfirmRef.current = onConfirm;
+  const fired = useRef(false);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translateX = useSharedValue(0);
+  const trackWidth = useSharedValue(0);
+  const done = useSharedValue(false);
+  const scale = useSharedValue(1);
+  const spin = useSharedValue(0);
+  const [confirmed, setConfirmed] = useState(false);
+
+  useEffect(() => {
+    return () => {
+      if (confirmTimer.current) clearTimeout(confirmTimer.current);
+    };
+  }, []);
+
+  const celebrate = useCallback(() => {
+    if (fired.current) return;
+    fired.current = true;
+    setConfirmed(true);
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    confirmTimer.current = setTimeout(() => {
+      onConfirmRef.current();
+    }, 600);
+  }, []);
+
+  const bounce = useCallback(() => {
+    'worklet';
+    scale.value = withSequence(
+      withTiming(1.05, { duration: 140 }),
+      withSpring(1, { damping: 12, stiffness: 180 })
+    );
+    spin.value = withTiming(360, { duration: 400 });
+  }, [scale, spin]);
+
+  const pan = useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX(8)
+        .failOffsetY([-16, 16])
+        .onUpdate((event) => {
+          if (done.value) return;
+          const max = slideLimit(trackWidth.value);
+          translateX.value = Math.min(Math.max(0, event.translationX), max);
+        })
+        .onEnd(() => {
+          if (done.value) return;
+          const max = slideLimit(trackWidth.value);
+          if (max > 0 && translateX.value >= max - 6) {
+            translateX.value = max;
+            done.value = true;
+            bounce();
+            runOnJS(celebrate)();
+            return;
+          }
+          translateX.value = withSpring(0, { damping: 18, stiffness: 240 });
+        }),
+    [bounce, celebrate, done, trackWidth, translateX]
+  );
+
+  const thumbStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+  const fillStyle = useAnimatedStyle(() => {
+    const traveled = translateX.value;
+    const width = done.value
+      ? trackWidth.value
+      : traveled <= 0
+        ? 0
+        : Math.min(trackWidth.value, traveled + SLIDE_MARGIN);
+    return { width };
+  });
+  const labelStyle = useAnimatedStyle(() => {
+    const max = slideLimit(trackWidth.value);
+    return {
+      opacity: interpolate(translateX.value, [0, Math.max(max, 1)], [1, 0], Extrapolation.CLAMP),
+    };
+  });
+  const containerStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: scale.value }],
+  }));
+  const iconStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${spin.value}deg` }],
+  }));
+
+  function completeFromAccessibility() {
+    if (fired.current) return;
+    const max = slideLimit(trackWidth.value);
+    translateX.value = max;
+    done.value = true;
+    bounce();
+    celebrate();
+  }
+
+  return (
+    <Animated.View
+      style={[styles.slideShell, containerStyle]}
+      accessibilityRole="adjustable"
+      accessibilityLabel="Slide to confirm pickup"
+      accessibilityActions={[{ name: 'increment', label: 'Confirm pickup' }]}
+      onAccessibilityAction={(event) => {
+        if (event.nativeEvent.actionName !== 'increment') return;
+        completeFromAccessibility();
+      }}
+    >
+      <View
+        style={styles.slideTrack}
+        onLayout={(event) => {
+          trackWidth.value = event.nativeEvent.layout.width;
+        }}
+      >
+        <Animated.View pointerEvents="none" style={[styles.slideFill, fillStyle]} />
+        <Animated.Text style={[styles.slideLabel, labelStyle]}>Slide to confirm pickup</Animated.Text>
+      </View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[styles.slideThumb, thumbStyle]}>
+          <Animated.View style={iconStyle}>
+            <Ionicons
+              name={confirmed ? 'checkmark' : 'chevron-forward'}
+              size={22}
+              color="#3F3F46"
+            />
+          </Animated.View>
+        </Animated.View>
+      </GestureDetector>
+    </Animated.View>
+  );
+}
 
 const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
   { key: 'pending_match', label: 'Placed' },
@@ -88,6 +244,7 @@ export type OrderTrackingSheetProps = {
   onOpenChat: () => void;
   onOpenSafety: () => void;
   onCancel: () => void;
+  onConfirmDropoff?: () => void;
 };
 
 export default function OrderTrackingSheet({
@@ -107,24 +264,45 @@ export default function OrderTrackingSheet({
   onOpenChat,
   onOpenSafety,
   onCancel,
+  onConfirmDropoff,
 }: OrderTrackingSheetProps) {
   const sheetRef = useRef<BottomSheet>(null);
   const [isDropoffPhotoVisible, setIsDropoffPhotoVisible] = useState(false);
-  const snapPoints = useMemo(() => ['50%', '82%'], []);
+  const [compactHeight, setCompactHeight] = useState(0);
+  const snapPoints = useMemo(() => {
+    if (isPendingMatch) return SEARCHING_SNAP_POINTS;
+    const collapsed =
+      compactHeight > 0
+        ? compactHeight + SHEET_HANDLE_HEIGHT + SHEET_CONTENT_PADDING_TOP
+        : 320;
+    return [collapsed, '82%'];
+  }, [isPendingMatch, compactHeight]);
+  const preferredIndex = isPendingMatch ? 1 : 0;
+  const snappedKey = useRef<string | null>(null);
+
+  useEffect(() => {
+    const key = `${orderStatus}:${isPendingMatch}:${unattendedDropoff}`;
+    if (snappedKey.current === key) return;
+    if (!isPendingMatch && compactHeight === 0) return;
+    snappedKey.current = key;
+    sheetRef.current?.snapToIndex(preferredIndex);
+  }, [orderStatus, isPendingMatch, unattendedDropoff, compactHeight, preferredIndex]);
   const timelineStatus: OrderStatus = unattendedDropoff ? 'delivered' : orderStatus;
   const title = unattendedDropoff
     ? 'Order Dropped Off'
-    : orderStatus === 'arrived'
-      ? `Arrived at ${dropoffName}`
-      : orderStatus === 'picked_up'
-        ? `Delivering to ${dropoffName}`
-        : `Heading to ${dropoffName}`;
+    : orderStatus === 'pending_match'
+      ? 'Looking for a Hopper'
+      : orderStatus === 'arrived'
+        ? `Arrived at ${dropoffName}`
+        : orderStatus === 'picked_up'
+          ? `Delivering to ${dropoffName}`
+          : `Heading to ${dropoffName}`;
 
   return (
     <>
     <BottomSheet
       ref={sheetRef}
-      index={1}
+      index={preferredIndex}
       snapPoints={snapPoints}
       enablePanDownToClose={false}
       bottomInset={TAB_BAR_HEIGHT}
@@ -141,8 +319,18 @@ export default function OrderTrackingSheet({
       <BottomSheetScrollView
         contentContainerStyle={[styles.content, { paddingBottom: 80 }]}
       >
+        <View
+          onLayout={
+            isPendingMatch
+              ? undefined
+              : (event) => {
+                  const next = Math.ceil(event.nativeEvent.layout.height);
+                  setCompactHeight((current) => (current === next ? current : next));
+                }
+          }
+        >
         <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-        {unattendedDropoff ? null : (
+        {unattendedDropoff || isPendingMatch ? null : (
           <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
         )}
 
@@ -156,10 +344,7 @@ export default function OrderTrackingSheet({
 
         {unattendedDropoff ? (
           <View style={styles.unattendedCard}>
-            <View style={styles.unattendedHeading}>
-              <Ionicons name="alert-circle" size={22} color="#FF5A1F" />
-              <Text style={styles.unattendedTitle}>Courier left your order at the door!</Text>
-            </View>
+            <Text style={styles.unattendedTitle}>Courier left your order at the door!</Text>
             <Text style={styles.unattendedCopy}>
               You were unresponsive, so your Hopper left the bag. Please pick it up ASAP.
             </Text>
@@ -175,6 +360,12 @@ export default function OrderTrackingSheet({
                 </Text>
               </TouchableOpacity>
             ) : null}
+            <SlideToConfirm
+              onConfirm={() => {
+                setIsDropoffPhotoVisible(false);
+                onConfirmDropoff?.();
+              }}
+            />
           </View>
         ) : pickupCode ? (
           <View
@@ -190,6 +381,7 @@ export default function OrderTrackingSheet({
             </Text>
           </View>
         ) : null}
+        </View>
 
         <View style={[styles.summary, { borderColor: colors.border }]}>
           <View style={styles.summaryRow}>
@@ -273,6 +465,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 22,
+    lineHeight: 28,
     fontWeight: '700',
     letterSpacing: -0.4,
   },
@@ -313,6 +506,7 @@ const styles = StyleSheet.create({
   },
   progressLabel: {
     fontSize: 11,
+    lineHeight: 14,
     textAlign: 'center',
   },
   progressLabelActive: {
@@ -349,20 +543,12 @@ const styles = StyleSheet.create({
   },
   unattendedCard: {
     marginTop: 14,
-    backgroundColor: '#FFF0EB',
+    backgroundColor: '#F4F4F5',
     borderRadius: 16,
     padding: 20,
-    borderWidth: 2,
-    borderColor: '#FF5A1F',
     gap: 10,
   },
-  unattendedHeading: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    gap: 8,
-  },
   unattendedTitle: {
-    flex: 1,
     fontSize: 18,
     lineHeight: 24,
     fontWeight: '700',
@@ -386,6 +572,51 @@ const styles = StyleSheet.create({
   photoButtonText: {
     fontSize: 15,
     fontWeight: '700',
+  },
+  slideShell: {
+    marginTop: 6,
+    height: SLIDE_TRACK_HEIGHT,
+  },
+  slideTrack: {
+    height: SLIDE_TRACK_HEIGHT,
+    borderRadius: 999,
+    backgroundColor: '#F4F4F5',
+    borderWidth: 1,
+    borderColor: '#D1D5DB',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  slideFill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: '#FF5A1F',
+    borderRadius: 999,
+  },
+  slideLabel: {
+    color: '#71717A',
+    fontSize: 16,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  slideThumb: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    width: SLIDE_THUMB,
+    height: SLIDE_THUMB,
+    margin: SLIDE_MARGIN,
+    borderRadius: 999,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 2,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.15,
+    shadowRadius: 4,
+    elevation: 3,
   },
   photoModal: {
     flex: 1,

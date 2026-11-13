@@ -246,7 +246,7 @@ function OrderTrackingMap({
             {pinPhase === 'to_dorm' && isValidPoint(dropoff) ? (
               <Marker
                 coordinate={dropoff}
-                title="Drop-off Dorm"
+                title="Dropoff destination"
                 description="Tap to get directions"
                 pinColor="#111827"
                 onCalloutPress={() => openDirections(dropoff, travelMode)}
