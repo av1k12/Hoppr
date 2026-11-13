@@ -105,16 +105,16 @@ export default function DormPicker({
           activeOpacity={0.85}
           style={[
             styles.selectedRow,
-            { backgroundColor: colors.selectedBg, borderColor: colors.selectedBg },
+            { backgroundColor: '#FF5A1F' },
           ]}
         >
           <View style={[styles.iconChip, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
-            <Ionicons name="home-outline" size={18} color={colors.selectedText} />
+            <Ionicons name="home-outline" size={18} color="#FFFFFF" />
           </View>
-          <Text style={[styles.selectTitle, { color: colors.selectedText, flex: 1 }]} numberOfLines={1}>
+          <Text style={[styles.selectTitle, { color: '#FFFFFF', flex: 1 }]} numberOfLines={1}>
             {selected.name}
           </Text>
-          <Ionicons name="checkmark-circle" size={20} color={colors.selectedText} />
+          <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" />
         </TouchableOpacity>
       ) : null}
 
@@ -144,25 +144,24 @@ function ResultRow({
       activeOpacity={0.85}
       style={[
         styles.resultRow,
-        {
-          backgroundColor: selected ? colors.accentSoft : '#FFFFFF',
-          borderColor: selected ? colors.accent : colors.border,
-        },
+        selected
+          ? { backgroundColor: '#FF5A1F', borderWidth: 0 }
+          : { backgroundColor: '#FFFFFF', borderColor: colors.border },
       ]}
     >
       <Ionicons
         name="home-outline"
         size={18}
-        color={selected ? colors.accent : colors.muted}
+        color={selected ? '#FFFFFF' : colors.muted}
       />
       <Text
-        style={[styles.resultName, { color: selected ? colors.accentText : colors.text }]}
+        style={[styles.resultName, { color: selected ? '#FFFFFF' : colors.text }]}
         numberOfLines={1}
       >
         {name}
       </Text>
       {selected ? (
-        <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
+        <Ionicons name="checkmark-circle" size={18} color="#FFFFFF" />
       ) : null}
     </TouchableOpacity>
   );
@@ -211,7 +210,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
-    borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 12,
     paddingVertical: 12,

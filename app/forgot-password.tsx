@@ -151,11 +151,7 @@ export default function ForgotPasswordScreen() {
         />
         {emailError ? (
           <Text style={[styles.errorText, { color: colors.error }]}>{emailError}</Text>
-        ) : (
-          <Text style={[styles.hint, { color: colors.hint }]}>
-            Must end in .edu. We’ll email a 4-digit code that expires in 10 minutes.
-          </Text>
-        )}
+        ) : null}
 
         <TouchableOpacity
           onPress={handleSend}
@@ -206,7 +202,7 @@ const styles = StyleSheet.create({
   lead: {
     fontSize: 15,
     lineHeight: 22,
-    marginBottom: 28,
+    marginBottom: 32,
   },
   fieldLabel: {
     fontSize: 11,
@@ -222,16 +218,13 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 8,
+    marginBottom: 20,
     letterSpacing: 0,
-  },
-  hint: {
-    fontSize: 13,
-    marginBottom: 16,
   },
   errorText: {
     fontSize: 13,
     fontWeight: '600',
+    marginTop: -12,
     marginBottom: 16,
   },
   button: {
@@ -241,7 +234,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     minHeight: 54,
-    marginTop: 4,
   },
   buttonDisabled: {
     opacity: 0.42,

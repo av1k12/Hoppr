@@ -9,7 +9,10 @@
     "scheme": "campusdelivery",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": ["maps"]
+      }
     },
     "android": {
       "adaptiveIcon": {

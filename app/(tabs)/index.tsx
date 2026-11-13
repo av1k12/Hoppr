@@ -1,8 +1,9 @@
+import ActiveRouteSheet from '@/components/ActiveRouteSheet';
 import CourierDeliveryPanel from '@/components/CourierDeliveryPanel';
 import DormPicker from '@/components/DormPicker';
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
+import MapViewContainer from '@/components/MapViewContainer';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
-import RoleLockView from '@/components/RoleLockView';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -17,14 +18,14 @@ import { ActiveWalk, CampusNode, Order, OrderMessage, OrderStatus, Profile } fro
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
-import SafetySheetModal from '@/components/SafetySheetModal';
+import SafetySheetModal, { SafetyHeaderButton } from '@/components/SafetySheetModal';
 import { theme } from '@/constants/Colors';
+import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { Ionicons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
-import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -39,7 +40,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type ActiveDelivery = {
   order: Order;
@@ -49,12 +50,19 @@ type ActiveDelivery = {
   dropoffPoint: LatLngPoint | null;
 };
 
+type HopTravelMode = 'walking' | 'bicycling';
+
 type LiveWalk = {
   id: string;
   expiresAt: string;
   destinationNodeId: string;
   detourToleranceMeters: number;
+  travelMode: HopTravelMode;
 };
+
+function normalizeTravelMode(value: unknown): HopTravelMode {
+  return value === 'bicycling' ? 'bicycling' : 'walking';
+}
 
 type IncomingOffer = {
   order: Order;
@@ -135,9 +143,11 @@ const PICKUP_PHOTO_BUCKETS = ['deliveries', 'receipts', 'dropoff-photos'] as con
 export default function WalkerScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
+  const insets = useSafeAreaInsets();
   const [nodes, setNodes] = useState<CampusNode[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
+  const [travelMode, setTravelMode] = useState<HopTravelMode>('walking');
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -166,7 +176,6 @@ export default function WalkerScreen() {
   const [respondingOffer, setRespondingOffer] = useState(false);
   const [arrivedAtDorm, setArrivedAtDorm] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [requesterOrderLocked, setRequesterOrderLocked] = useState(false);
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
 
@@ -254,36 +263,7 @@ export default function WalkerScreen() {
     setPickupInput('');
     setPickupPhotoUri(null);
     setArrivedAtDorm(false);
-    setRequesterOrderLocked(false);
   }, [userId]);
-
-  const checkRequesterOrderLock = useCallback(async () => {
-    if (!userId) {
-      setRequesterOrderLocked(false);
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('orders')
-      .select('id')
-      .eq('requester_id', userId)
-      .in('status', ['pending_match', 'matched', 'picked_up', 'arrived'])
-      .limit(1)
-      .maybeSingle();
-
-    if (error) {
-      console.warn('Failed to check requester order lock:', error.message);
-      return;
-    }
-
-    setRequesterOrderLocked(Boolean(data?.id));
-  }, [userId]);
-
-  useFocusEffect(
-    useCallback(() => {
-      void checkRequesterOrderLock();
-    }, [checkRequesterOrderLock])
-  );
 
   const isLiveDelivery =
     activeDelivery?.order.status === 'matched' ||
@@ -298,8 +278,8 @@ export default function WalkerScreen() {
     Alert.alert('Location', message);
   }, []);
 
-  useWalkerLocationWatch({
-    enabled: isLiveDelivery,
+  const courierPoint = useWalkerLocationWatch({
+    enabled: isLiveDelivery || Boolean(liveWalk),
     walkId: liveWalk?.id ?? trackingWalkIdRef.current,
     onError: handleLocationError,
   });
@@ -733,7 +713,7 @@ export default function WalkerScreen() {
 
     const { data, error } = await supabase
       .from('active_walks')
-      .select('id, expires_at, destination_node_id, detour_tolerance_meters, is_matched')
+      .select('id, expires_at, destination_node_id, detour_tolerance_meters, is_matched, travel_mode')
       .eq('walker_id', userData.user.id)
       .eq('is_matched', false)
       .gt('expires_at', new Date().toISOString())
@@ -753,25 +733,19 @@ export default function WalkerScreen() {
 
     const walk = data as Pick<
       ActiveWalk,
-      'id' | 'expires_at' | 'destination_node_id' | 'detour_tolerance_meters'
+      'id' | 'expires_at' | 'destination_node_id' | 'detour_tolerance_meters' | 'travel_mode'
     >;
     setLiveWalk({
       id: walk.id,
       expiresAt: walk.expires_at,
       destinationNodeId: walk.destination_node_id,
       detourToleranceMeters: Math.round(walk.detour_tolerance_meters),
+      travelMode: normalizeTravelMode(walk.travel_mode),
     });
   }
 
   async function handleStartWalk() {
     if (alertIfOffline(isConnected)) return;
-    if (requesterOrderLocked) {
-      Alert.alert(
-        'Active order',
-        'You cannot start a hop until your order is delivered or cancelled.'
-      );
-      return;
-    }
     if (!selectedNodeId) {
       Alert.alert('Selection Required', 'Please choose a destination dorm.');
       return;
@@ -813,10 +787,11 @@ export default function WalkerScreen() {
           current_location: originPoint,
           destination_node_id: selectedNodeId,
           detour_tolerance_meters: Math.round(detourMeters),
+          travel_mode: travelMode,
           expires_at: expiresAt,
           is_matched: false,
         })
-        .select('id, expires_at, destination_node_id')
+        .select('id, expires_at, destination_node_id, travel_mode')
         .single();
 
       if (insertError) throw insertError;
@@ -826,13 +801,9 @@ export default function WalkerScreen() {
         expiresAt: walk.expires_at,
         destinationNodeId: walk.destination_node_id,
         detourToleranceMeters: Math.round(detourMeters),
+        travelMode: normalizeTravelMode(walk.travel_mode),
       });
       setWalkRemainingMs(15 * 60 * 1000);
-
-      Alert.alert(
-        'Route Active',
-        'Your walk is live for the next 15 minutes. Incoming campus drops near this dorm will show up here to accept or decline.'
-      );
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to register walk.');
     } finally {
@@ -974,6 +945,10 @@ export default function WalkerScreen() {
         .eq('status', 'matched');
 
       if (error) throw error;
+
+      if (liveWalk) {
+        await supabase.from('active_walks').update({ is_matched: false }).eq('id', liveWalk.id);
+      }
 
       setChatVisible(false);
       setActiveDelivery(null);
@@ -1206,7 +1181,7 @@ export default function WalkerScreen() {
 
       const { error: walkError } = await supabase
         .from('active_walks')
-        .update({ is_matched: true })
+        .update({ is_matched: false })
         .eq('walker_id', userData.user.id);
 
       if (walkError) throw walkError;
@@ -1217,8 +1192,6 @@ export default function WalkerScreen() {
       setPickupPhotoUri(null);
       setPhotoError(null);
       setArrivedAtDorm(false);
-      setLiveWalk(null);
-      setWalkRemainingMs(0);
       playCompleteSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert('Delivery complete', 'The handoff PIN was verified and the order is marked delivered.');
@@ -1239,9 +1212,12 @@ export default function WalkerScreen() {
   const isArrived =
     activeDelivery?.order.status === 'arrived' ||
     (activeDelivery?.order.status === 'picked_up' && arrivedAtDorm);
+  const isOnline = Boolean(liveWalk && !activeDelivery);
+  const destinationNode = nodes.find((node) => node.id === liveWalk?.destinationNodeId);
+  const onlineDestinationName = destinationNode?.name ?? 'campus';
   const contentStyle = [
     styles.content,
-    { paddingTop: 8, paddingBottom: 28 },
+    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
   ];
   const refreshControl = (
     <RefreshControl
@@ -1258,6 +1234,7 @@ export default function WalkerScreen() {
       visible={incomingOffer !== null && !activeDelivery}
       transparent
       animationType="fade"
+      statusBarTranslucent
       onRequestClose={handleDeclineOffer}
     >
       <View style={styles.modalOverlay}>
@@ -1321,7 +1298,12 @@ export default function WalkerScreen() {
   if (loading) {
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
-        <View style={[styles.centered, { backgroundColor: colors.background }]}>
+        <View
+          style={[
+            styles.centered,
+            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT },
+          ]}
+        >
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loadingLabel, { color: colors.muted }]}>Finding campus routes…</Text>
           {incomingOfferModal}
@@ -1330,50 +1312,83 @@ export default function WalkerScreen() {
     );
   }
 
-  if (activeDelivery) {
+  if (activeDelivery || (isOnline && liveWalk)) {
     const phase = isMatched ? 'matched' : isArrived ? 'arrived' : isOnTheWay ? 'on_the_way' : 'arrived';
     return (
-      <>
-        <CourierDeliveryPanel
+      <View style={styles.onlineMapShell}>
+        <MapViewContainer
+          pickup={activeDelivery?.pickupPoint ?? null}
+          dropoff={activeDelivery?.dropoffPoint ?? null}
+          walker={courierPoint}
+          pickupTitle="Restaurant"
+          dropoffTitle="Drop-off Dorm"
           colors={colors}
-          phase={phase}
-          orderStatus={activeDelivery.order.status}
-          pickupLocation={activeDelivery.pickupLocation}
-          dropoffDestination={activeDelivery.dropoffDestination}
-          dropoffInstructions={activeDelivery.order.dropoff_instructions}
-          pickupName={orderPickupName(activeDelivery.order)}
-          statusCopy={deliverySubtitle(activeDelivery.order.status)}
-          pickupPhotoUri={pickupPhotoUri}
-          photoError={photoError}
-          pickupInput={pickupInput}
-          codeError={codeError}
-          updatingOrder={updatingOrder}
-          canConfirmPickup={canConfirmPickup}
-          canCompleteDelivery={canCompleteDelivery}
-          isConnected={isConnected}
-          chatUnread={chatUnread}
-          onOpenChat={openChat}
-          onOpenSafety={openSafety}
-          onReleaseOrder={handleReleaseOrder}
-          onCapturePhoto={captureOrderPhoto}
-          onConfirmPickup={handleConfirmPickup}
-          onArriveAtDorm={handleArriveAtDorm}
-          onCompleteDelivery={handleCompleteDelivery}
-          onChangePickupInput={(value) => {
-            setPickupInput(value.replace(/[^0-9]/g, '').slice(0, 4));
-            if (codeError) setCodeError(null);
-          }}
+          variant="fullscreen"
+          bottomPadding={activeDelivery ? 420 : 360}
+          courierPins
+          courierOrderStatus={activeDelivery?.order.status ?? null}
+          travelMode={liveWalk?.travelMode ?? 'walking'}
         />
+        <View pointerEvents="box-none" style={[styles.floatingHeader, { top: insets.top + 8 }]}>
+          <View style={styles.headerSide}>
+            <SafetyHeaderButton onPress={openSafety} size={40} />
+          </View>
+          <View style={styles.onlinePill} pointerEvents="none">
+            <Animated.View style={[styles.onlineDot, { opacity: onlinePulse }]} />
+            <Text style={styles.onlinePillText}>Online</Text>
+          </View>
+          <View style={styles.headerSide}>
+            <ProfileHeaderButton floating />
+          </View>
+        </View>
+        {activeDelivery ? (
+          <CourierDeliveryPanel
+            presentation="sheet"
+            colors={colors}
+            phase={phase}
+            orderStatus={activeDelivery.order.status}
+            pickupLocation={activeDelivery.pickupLocation}
+            dropoffDestination={activeDelivery.dropoffDestination}
+            dropoffInstructions={activeDelivery.order.dropoff_instructions}
+            pickupName={orderPickupName(activeDelivery.order)}
+            receiptPhotoUrl={
+              activeDelivery.order.receipt_photo_url ||
+              (activeDelivery.order as { screenshot_url?: string | null }).screenshot_url ||
+              null
+            }
+            statusCopy={deliverySubtitle(activeDelivery.order.status)}
+            pickupPhotoUri={pickupPhotoUri}
+            photoError={photoError}
+            pickupInput={pickupInput}
+            codeError={codeError}
+            updatingOrder={updatingOrder}
+            canConfirmPickup={canConfirmPickup}
+            canCompleteDelivery={canCompleteDelivery}
+            isConnected={isConnected}
+            chatUnread={chatUnread}
+            onOpenChat={openChat}
+            onReleaseOrder={handleReleaseOrder}
+            onCapturePhoto={captureOrderPhoto}
+            onConfirmPickup={handleConfirmPickup}
+            onArriveAtDorm={handleArriveAtDorm}
+            onCompleteDelivery={handleCompleteDelivery}
+            onChangePickupInput={(value) => {
+              setPickupInput(value.replace(/[^0-9]/g, '').slice(0, 4));
+              if (codeError) setCodeError(null);
+            }}
+          />
+        ) : (
+          <ActiveRouteSheet
+            destinationName={onlineDestinationName}
+            remainingLabel={formatCountdown(walkRemainingMs)}
+            onLeaveRoute={handleLeaveRoute}
+          />
+        )}
         {incomingOfferModal}
-        <OrderChatModal
-          orderId={activeDelivery.order.id}
-          visible={chatVisible}
-          onClose={() => setChatVisible(false)}
-        />
         <SafetySheetModal
           visible={safetyVisible}
           role="courier"
-          orderId={activeDelivery.order.id}
+          orderId={activeDelivery?.order.id ?? null}
           onClose={() => setSafetyVisible(false)}
           onDeliveryCompleted={() => {
             clearActiveDeliveryLocal();
@@ -1381,7 +1396,14 @@ export default function WalkerScreen() {
             setWalkRemainingMs(0);
           }}
         />
-      </>
+        {activeDelivery ? (
+          <OrderChatModal
+            orderId={activeDelivery.order.id}
+            visible={chatVisible}
+            onClose={() => setChatVisible(false)}
+          />
+        ) : null}
+      </View>
     );
   }
 
@@ -1389,131 +1411,151 @@ export default function WalkerScreen() {
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
       <View style={styles.pageHeader}>
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-          Start a Hop
+          {isOnline ? 'Route Active' : 'Start a Hop'}
         </Text>
-        <ProfileHeaderButton />
+        <View style={styles.headerActions}>
+          <SafetyHeaderButton onPress={openSafety} size={36} />
+          <ProfileHeaderButton />
+        </View>
       </View>
+
       <ScrollView
-        style={[styles.screen, { backgroundColor: colors.background }]}
-        contentContainerStyle={contentStyle}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        alwaysBounceVertical
-        refreshControl={refreshControl}
-      >
-        {requesterOrderLocked ? (
-          <RoleLockView message="You have an active order. You cannot start a hop until your order is delivered or cancelled." />
-        ) : liveWalk && !activeDelivery ? (
-          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-            <View style={styles.liveHeader}>
-              <View style={styles.onlineStatus}>
-                <Animated.View style={[styles.onlineDot, { opacity: onlinePulse }]} />
-                <Text style={styles.onlineLabel}>Online</Text>
-              </View>
-              <View style={styles.liveActions}>
-                <TouchableOpacity
-                  onPress={openSafety}
-                  hitSlop={8}
-                  activeOpacity={0.8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Open campus safety and support"
-                >
-                  <Ionicons name="shield-outline" size={18} color="#9CA3AF" />
-                </TouchableOpacity>
-                <View style={styles.timerRow}>
-                  <Ionicons name="time-outline" size={16} color="#4B5563" />
-                  <Text style={styles.timerText}>{formatCountdown(walkRemainingMs)}</Text>
-                </View>
-              </View>
-            </View>
-            <Text style={[styles.sectionLabel, styles.sectionSpaced, { color: colors.text }]}>
-              You’re on route
-            </Text>
-            <Text style={[styles.unverifiedCopy, { color: colors.muted }]}>
-              Heading to{' '}
-              {nodes.find((node) => node.id === liveWalk.destinationNodeId)?.name ?? 'campus'}. We’ll
-              ping you with Accept / Decline if a drop is headed near this dorm.
-            </Text>
+          style={[styles.screen, { backgroundColor: colors.background }]}
+          contentContainerStyle={contentStyle}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          alwaysBounceVertical
+          refreshControl={refreshControl}
+        >
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination dorm</Text>
+          <DormPicker
+            nodes={nodes}
+            selectedId={selectedNodeId}
+            onSelect={setSelectedNodeId}
+          />
+
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>How are you getting there?</Text>
+          <View style={styles.modeRow}>
             <TouchableOpacity
-              onPress={handleLeaveRoute}
+              onPress={() => {
+                if (travelMode === 'walking') return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setTravelMode('walking');
+              }}
               activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityState={{ selected: travelMode === 'walking' }}
               style={[
-                styles.secondaryButton,
-                styles.fullWidthButton,
-                { borderColor: colors.border, backgroundColor: colors.inputBg },
+                styles.modeOption,
+                { borderColor: colors.border },
+                travelMode === 'walking' && {
+                  backgroundColor: colors.selectedBg,
+                  borderColor: colors.selectedBg,
+                },
               ]}
             >
-              <Ionicons name="exit-outline" size={16} color={colors.text} />
-              <Text style={[styles.secondaryButtonText, { color: colors.text }]}>
-                Leave route / Go offline
+              <Ionicons
+                name="walk-outline"
+                size={20}
+                color={travelMode === 'walking' ? colors.selectedText : colors.text}
+              />
+              <Text
+                style={[
+                  styles.modeOptionText,
+                  { color: travelMode === 'walking' ? colors.selectedText : colors.text },
+                ]}
+              >
+                Walk
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => {
+                if (travelMode === 'bicycling') return;
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setTravelMode('bicycling');
+              }}
+              activeOpacity={0.85}
+              accessibilityRole="button"
+              accessibilityState={{ selected: travelMode === 'bicycling' }}
+              style={[
+                styles.modeOption,
+                { borderColor: colors.border },
+                travelMode === 'bicycling' && {
+                  backgroundColor: colors.selectedBg,
+                  borderColor: colors.selectedBg,
+                },
+              ]}
+            >
+              <Ionicons
+                name="bicycle-outline"
+                size={20}
+                color={travelMode === 'bicycling' ? colors.selectedText : colors.text}
+              />
+              <Text
+                style={[
+                  styles.modeOptionText,
+                  { color: travelMode === 'bicycling' ? colors.selectedText : colors.text },
+                ]}
+              >
+                Bike / electric scooter
               </Text>
             </TouchableOpacity>
           </View>
-        ) : null}
 
-        {requesterOrderLocked || liveWalk ? null : (
-          <>
-            <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination dorm</Text>
-            <DormPicker
-              nodes={nodes}
-              selectedId={selectedNodeId}
-              onSelect={setSelectedNodeId}
-            />
-
-            <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-              <View style={styles.sliderHeader}>
-                <View>
-                  <Text style={[styles.sectionLabel, { color: colors.text }]}>Detour tolerance</Text>
-                  <Text style={[styles.hint, { color: colors.hint }]}>
-                    About {Math.round(detourMeters / 80)} min extra walk
-                  </Text>
-                </View>
-                <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
-                  <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
-                    {Math.round(detourMeters)} m
-                  </Text>
-                </View>
-              </View>
-              <Slider
-                minimumValue={100}
-                maximumValue={800}
-                step={50}
-                value={detourMeters}
-                onValueChange={(value) => {
-                  const stepped = Math.round(value);
-                  if (stepped !== lastSliderHaptic.current) {
-                    lastSliderHaptic.current = stepped;
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  }
-                  setDetourMeters(value);
-                }}
-                minimumTrackTintColor={colors.accent}
-                maximumTrackTintColor={colors.track}
-                thumbTintColor={colors.accent}
-              />
-            </View>
-
-            <TouchableOpacity
-              onPress={handleStartWalk}
-              disabled={!canSubmit && isConnected}
-              activeOpacity={0.85}
-              style={[
-                styles.button,
-                { backgroundColor: colors.buttonBg },
-                !canSubmit && styles.buttonDisabled,
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator color={colors.buttonText} />
-              ) : (
-                <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                  Check in & find orders
+          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+            <View style={styles.sliderHeader}>
+              <View>
+                <Text style={[styles.sectionLabel, { color: colors.text }]}>Detour tolerance</Text>
+                <Text style={[styles.hint, { color: colors.hint }]}>
+                  About {Math.round(detourMeters / 80)} min extra{' '}
+                  {travelMode === 'bicycling' ? 'ride' : 'walk'}
                 </Text>
-              )}
-            </TouchableOpacity>
-          </>
-        )}
-      </ScrollView>
+              </View>
+              <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
+                <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
+                  {Math.round(detourMeters)} m
+                </Text>
+              </View>
+            </View>
+            <Slider
+              minimumValue={100}
+              maximumValue={800}
+              step={50}
+              value={detourMeters}
+              onValueChange={(value) => {
+                const stepped = Math.round(value);
+                if (stepped !== lastSliderHaptic.current) {
+                  lastSliderHaptic.current = stepped;
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                }
+                setDetourMeters(value);
+              }}
+              minimumTrackTintColor={colors.accent}
+              maximumTrackTintColor={colors.track}
+              thumbTintColor={colors.accent}
+            />
+          </View>
+
+          <TouchableOpacity
+            onPress={handleStartWalk}
+            disabled={!canSubmit && isConnected}
+            activeOpacity={0.85}
+            style={[
+              styles.button,
+              { backgroundColor: colors.buttonBg },
+              !canSubmit && styles.buttonDisabled,
+            ]}
+          >
+            {submitting ? (
+              <ActivityIndicator color={colors.buttonText} />
+            ) : (
+              <Text style={[styles.buttonText, { color: colors.buttonText }]}>
+                Check in & find orders
+              </Text>
+            )}
+          </TouchableOpacity>
+        </ScrollView>
+
       {incomingOfferModal}
       <SafetySheetModal
         visible={safetyVisible}
@@ -1529,6 +1571,11 @@ const styles = StyleSheet.create({
   safeScreen: {
     flex: 1,
     backgroundColor: '#FFFFFF',
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   pageHeader: {
     flexDirection: 'row',
@@ -1573,11 +1620,6 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     marginBottom: 24,
   },
-  unverifiedCopy: {
-    fontSize: 14,
-    lineHeight: 21,
-    marginBottom: 16,
-  },
   verifyBanner: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1600,8 +1642,27 @@ const styles = StyleSheet.create({
     color: '#111827',
     marginBottom: 12,
   },
-  sectionSpaced: {
-    marginTop: 14,
+  modeRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginBottom: 20,
+  },
+  modeOption: {
+    flex: 1,
+    minHeight: 76,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+  },
+  modeOptionText: {
+    fontSize: 14,
+    fontWeight: '700',
+    textAlign: 'center',
+    letterSpacing: -0.2,
   },
   list: {
     gap: 10,
@@ -1691,6 +1752,8 @@ const styles = StyleSheet.create({
   },
   modalOverlay: {
     flex: 1,
+    zIndex: 50,
+    elevation: 50,
     justifyContent: 'center',
     paddingHorizontal: 24,
     backgroundColor: 'rgba(0, 0, 0, 0.55)',
@@ -1896,43 +1959,52 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  liveHeader: {
+  onlineMapShell: {
+    flex: 1,
+    overflow: 'visible',
+    backgroundColor: '#E5E7EB',
+  },
+  floatingHeader: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    zIndex: 20,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    paddingHorizontal: 16,
   },
-  onlineStatus: {
+  headerSide: {
+    width: 40,
+    height: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  onlinePill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  onlinePillText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#111827',
+    letterSpacing: -0.2,
   },
   onlineDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#10B981',
-  },
-  onlineLabel: {
-    color: '#374151',
-    fontWeight: '600',
-    fontSize: 14,
-  },
-  liveActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  timerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  timerText: {
-    color: '#4B5563',
-    fontSize: 14,
-    fontWeight: '500',
-    fontVariant: ['tabular-nums'],
+    backgroundColor: '#FF5A1F',
   },
   cancelTextButton: {
     alignSelf: 'center',

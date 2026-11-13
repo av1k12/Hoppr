@@ -320,7 +320,7 @@ const styles = StyleSheet.create({
     fontWeight: '900',
     lineHeight: 68,
     letterSpacing: -1,
-    color: '#FF5A00',
+    color: '#FF5A1F',
     marginTop: -4,
   },
   label: {
@@ -358,10 +358,10 @@ const styles = StyleSheet.create({
   forgotText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#FF5A00',
+    color: '#FF5A1F',
   },
   inputFocused: {
-    borderColor: '#FF5A00',
+    borderColor: '#FF5A1F',
   },
   inputError: {
     borderColor: '#DC2626',
@@ -379,7 +379,7 @@ const styles = StyleSheet.create({
     borderRadius: 28,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#FF5A00',
+    backgroundColor: '#FF5A1F',
     marginTop: 8,
   },
   buttonText: {
@@ -401,7 +401,7 @@ const styles = StyleSheet.create({
   switchAction: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FF5A00',
+    color: '#FF5A1F',
   },
   footerSpacer: {
     flexGrow: 1,

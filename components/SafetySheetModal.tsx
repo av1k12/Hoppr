@@ -1,23 +1,24 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { playSuccessSound } from '@/lib/audio';
 import { supabase } from '@/lib/supabase';
+import BottomSheet, {
+  BottomSheetBackdrop,
+  BottomSheetScrollView,
+  BottomSheetTextInput,
+  type BottomSheetBackdropProps,
+} from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  KeyboardAvoidingView,
   Linking,
-  Modal,
-  Platform,
-  Pressable,
-  ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -90,6 +91,8 @@ export default function SafetySheetModal({
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const insets = useSafeAreaInsets();
+  const bottomSheetRef = useRef<BottomSheet>(null);
+  const snapPoints = useMemo(() => ['85%', '95%'], []);
   const isCourier = role === 'courier';
   const reasons = isCourier ? COURIER_REASONS : REQUESTER_REASONS;
 
@@ -105,6 +108,22 @@ export default function SafetySheetModal({
     setSubmitting(false);
     setLeavingAtDoor(false);
   }, [visible, role]);
+
+  const renderBackdrop = useCallback(
+    (props: BottomSheetBackdropProps) => (
+      <BottomSheetBackdrop
+        {...props}
+        disappearsOnIndex={-1}
+        appearsOnIndex={0}
+        pressBehavior="close"
+      />
+    ),
+    []
+  );
+
+  function requestClose() {
+    bottomSheetRef.current?.close();
+  }
 
   const showLeaveAtDoor = isCourier && reason === ORDERER_UNRESPONSIVE;
 
@@ -249,28 +268,38 @@ export default function SafetySheetModal({
       const photoUrl = await uploadDropoffPhoto(orderId, result.assets[0].uri);
       await persistDropoffPhotoUrl(orderId, userData.user.id, photoUrl);
 
+      const completion = {
+        status: 'delivered' as const,
+        dropoff_photo_url: photoUrl,
+        unattended_dropoff: true,
+      };
       const { data: delivered, error: orderError } = await supabase
         .from('orders')
-        .update({ status: 'delivered', dropoff_photo_url: photoUrl })
+        .update(completion)
         .eq('id', orderId)
         .in('status', ['arrived', 'picked_up', 'matched'])
         .select('id')
         .maybeSingle();
 
-      if (orderError) throw orderError;
-      if (!delivered) {
-        // Photo may already be stored; still try status-only update if column update failed earlier.
-        const { data: statusOnly, error: statusError } = await supabase
+      if (orderError) {
+        const missingFlag =
+          isMissingColumnError(orderError) &&
+          (orderError.message ?? '').toLowerCase().includes('unattended_dropoff');
+        if (!missingFlag) throw orderError;
+
+        const { data: withoutFlag, error: fallbackError } = await supabase
           .from('orders')
-          .update({ status: 'delivered' })
+          .update({ status: 'delivered', dropoff_photo_url: photoUrl })
           .eq('id', orderId)
           .in('status', ['arrived', 'picked_up', 'matched'])
           .select('id')
           .maybeSingle();
-        if (statusError) throw statusError;
-        if (!statusOnly) {
+        if (fallbackError) throw fallbackError;
+        if (!withoutFlag) {
           throw new Error('Could not mark the order delivered. Refresh and try again.');
         }
+      } else if (!delivered) {
+        throw new Error('Could not mark the order delivered. Refresh and try again.');
       }
 
       await supabase.from('active_walks').update({ is_matched: true }).eq('walker_id', userData.user.id);
@@ -288,7 +317,7 @@ export default function SafetySheetModal({
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
         'Left at door',
-        'Dropoff photo saved and the order is marked delivered.'
+        'The drop-off photo was saved. The customer can see where the bag was left.'
       );
       onDeliveryCompleted?.();
       onClose();
@@ -299,60 +328,55 @@ export default function SafetySheetModal({
     }
   }
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={styles.sheetRoot}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    <View style={styles.sheetHost} pointerEvents="box-none">
+      <BottomSheet
+        ref={bottomSheetRef}
+        index={0}
+        snapPoints={snapPoints}
+        enablePanDownToClose
+        bottomInset={TAB_BAR_HEIGHT}
+        keyboardBehavior="interactive"
+        onClose={onClose}
+        backdropComponent={renderBackdrop}
+        handleIndicatorStyle={[styles.sheetHandle, { backgroundColor: colors.track }]}
+        backgroundStyle={{
+          backgroundColor: colors.card,
+          borderTopLeftRadius: 28,
+          borderTopRightRadius: 28,
+        }}
       >
-        <Pressable style={styles.sheetBackdrop} onPress={onClose} />
-        <View
-          style={[
-            styles.sheet,
-            {
-              backgroundColor: colors.card,
-              borderColor: colors.border,
-              maxHeight: '88%',
-              paddingBottom: insets.bottom + 12,
-            },
-          ]}
+        <BottomSheetScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={[styles.sheetBody, { paddingBottom: insets.bottom + 24 }]}
         >
-          <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
           <View style={styles.sheetHeader}>
             <View
               style={[
                 styles.headerIcon,
                 {
-                  backgroundColor: isCourier ? colors.errorSoft : colors.infoSoft,
+                  backgroundColor: isCourier ? colors.errorSoft : colors.accentSoft,
                 },
               ]}
             >
               <Ionicons
                 name={isCourier ? 'shield-checkmark' : 'help-buoy'}
                 size={18}
-                color={isCourier ? colors.error : colors.info}
+                color={isCourier ? colors.error : colors.accent}
               />
             </View>
             <Text style={[styles.sheetTitle, { color: colors.text }]}>
               {isCourier ? 'Safety & Dropoff Issues' : 'Help & Support'}
             </Text>
-            <TouchableOpacity onPress={onClose} hitSlop={12}>
+            <TouchableOpacity onPress={requestClose} hitSlop={12}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </TouchableOpacity>
           </View>
-
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-            contentContainerStyle={styles.sheetBody}
-          >
             {isCourier ? (
-              <View
-                style={[
-                  styles.emergencyBanner,
-                  { backgroundColor: colors.errorSoft, borderColor: colors.error },
-                ]}
-              >
+              <View style={styles.emergencyBanner}>
                 <Text style={[styles.emergencyLabel, { color: colors.error }]}>Emergency</Text>
                 <Text style={[styles.emergencyCopy, { color: colors.text }]}>
                   If you feel unsafe, leave the drop and call campus resources immediately.
@@ -380,15 +404,10 @@ export default function SafetySheetModal({
                 <TouchableOpacity
                   onPress={() => callNumber('7654947233')}
                   activeOpacity={0.85}
-                  style={[
-                    styles.escortButton,
-                    { borderColor: colors.border, backgroundColor: colors.card },
-                  ]}
+                  style={styles.escortButton}
                 >
-                  <Ionicons name="walk-outline" size={16} color={colors.text} />
-                  <Text style={[styles.escortText, { color: colors.text }]}>
-                    Campus Escort Service
-                  </Text>
+                  <Ionicons name="walk-outline" size={16} color="#6B7280" />
+                  <Text style={styles.escortText}>Campus Escort Service</Text>
                 </TouchableOpacity>
               </View>
             ) : null}
@@ -409,16 +428,14 @@ export default function SafetySheetModal({
                     activeOpacity={0.85}
                     style={[
                       styles.reasonPill,
-                      {
-                        backgroundColor: selected ? colors.selectedBg : colors.inputBg,
-                        borderColor: selected ? colors.selectedBg : colors.border,
-                      },
+                      selected ? styles.reasonPillSelected : styles.reasonPillIdle,
+                      selected ? { backgroundColor: colors.selectedBg } : null,
                     ]}
                   >
                     <Text
                       style={[
                         styles.reasonText,
-                        { color: selected ? colors.selectedText : colors.text },
+                        { color: selected ? colors.selectedText : '#374151' },
                       ]}
                     >
                       {item}
@@ -429,8 +446,8 @@ export default function SafetySheetModal({
             </View>
 
             {showLeaveAtDoor ? (
-              <>
-                <Text style={[styles.leaveHint, { color: colors.muted }]}>
+              <View style={styles.leaveAtDoorBox}>
+                <Text style={styles.leaveHint}>
                   If the orderer is not responding, photograph the food at the dorm entrance and
                   leave it there. Do not call the requester.
                 </Text>
@@ -455,7 +472,7 @@ export default function SafetySheetModal({
                     </View>
                   )}
                 </TouchableOpacity>
-              </>
+              </View>
             ) : !isCourier ? (
               reason ? (
                 <>
@@ -488,7 +505,7 @@ export default function SafetySheetModal({
               )
             ) : (
               <>
-                <TextInput
+                <BottomSheetTextInput
                   value={details}
                   onChangeText={setDetails}
                   placeholder="Optional details for campus support"
@@ -527,30 +544,31 @@ export default function SafetySheetModal({
 
             {isCourier ? (
               <>
-                <Text style={[styles.sectionLabel, styles.remindersLabel, { color: colors.text }]}>
+                <Text style={[styles.sectionLabel, styles.remindersLabel, { color: '#6B7280' }]}>
                   Safety reminders
                 </Text>
                 {SAFETY_REMINDERS.map((item) => (
                   <View key={item} style={styles.reminderRow}>
-                    <Ionicons name="checkmark-circle" size={16} color={colors.success} />
-                    <Text style={[styles.reminderText, { color: colors.muted }]}>{item}</Text>
+                    <Ionicons name="checkmark-circle" size={15} color={colors.success} />
+                    <Text style={styles.reminderText}>{item}</Text>
                   </View>
                 ))}
               </>
             ) : null}
-          </ScrollView>
-        </View>
-      </KeyboardAvoidingView>
-    </Modal>
+        </BottomSheetScrollView>
+      </BottomSheet>
+    </View>
   );
 }
 
 export function SafetyHeaderButton({
   onPress,
   variant = 'safety',
+  size = 32,
 }: {
   onPress: () => void;
   variant?: 'safety' | 'help';
+  size?: number;
 }) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
@@ -566,6 +584,8 @@ export function SafetyHeaderButton({
       style={[
         styles.safetyIcon,
         {
+          width: size,
+          height: size,
           backgroundColor: isHelp ? colors.infoSoft : colors.errorSoft,
           borderColor: isHelp ? colors.info : colors.error,
         },
@@ -573,7 +593,7 @@ export function SafetyHeaderButton({
     >
       <Ionicons
         name={isHelp ? 'help-buoy-outline' : 'shield-outline'}
-        size={15}
+        size={Math.round(size * 0.45)}
         color={isHelp ? colors.info : colors.error}
       />
     </TouchableOpacity>
@@ -581,9 +601,13 @@ export function SafetyHeaderButton({
 }
 
 const styles = StyleSheet.create({
-  sheetRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
+  sheetHost: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 40,
   },
   sheetBackdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -624,10 +648,11 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
   },
   sheetBody: {
+    paddingHorizontal: 20,
     paddingBottom: 8,
   },
   emergencyBanner: {
-    borderWidth: 1,
+    backgroundColor: '#FFF5F5',
     borderRadius: 16,
     padding: 14,
     marginBottom: 20,
@@ -672,13 +697,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    minHeight: 42,
+    minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
+    borderColor: '#E5E7EB',
+    backgroundColor: '#FFFFFF',
   },
   escortText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
+    color: '#6B7280',
   },
   sectionLabel: {
     fontSize: 16,
@@ -697,14 +725,29 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     borderWidth: 1,
   },
+  reasonPillIdle: {
+    backgroundColor: '#F3F4F6',
+    borderColor: '#F3F4F6',
+  },
+  reasonPillSelected: {
+    borderColor: 'transparent',
+  },
   reasonText: {
     fontSize: 13,
     fontWeight: '600',
   },
+  leaveAtDoorBox: {
+    backgroundColor: '#FAFAFA',
+    borderRadius: 16,
+    padding: 14,
+    marginBottom: 4,
+    gap: 12,
+  },
   leaveHint: {
     fontSize: 14,
     lineHeight: 20,
-    marginBottom: 12,
+    color: '#6B7280',
+    marginBottom: 0,
   },
   leaveRow: {
     flexDirection: 'row',
@@ -745,17 +788,21 @@ const styles = StyleSheet.create({
   },
   remindersLabel: {
     marginTop: 22,
+    marginBottom: 8,
+    fontSize: 14,
+    fontWeight: '700',
   },
   reminderRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    marginBottom: 10,
+    marginBottom: 14,
   },
   reminderText: {
     flex: 1,
     fontSize: 13,
-    lineHeight: 19,
+    lineHeight: 20,
+    color: '#4B5563',
   },
   safetyIcon: {
     width: 32,

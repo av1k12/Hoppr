@@ -1,6 +1,7 @@
-import OrderTrackingMap from '@/components/OrderTrackingMap';
+import OrderTrackingMap, { type MapTravelMode } from '@/components/OrderTrackingMap';
 import { ThemeColors } from '@/constants/Colors';
 import { LatLngPoint } from '@/lib/geo';
+import { OrderStatus } from '@/types/database';
 import { memo } from 'react';
 
 export type MapViewContainerProps = {
@@ -13,6 +14,9 @@ export type MapViewContainerProps = {
   isDark?: boolean;
   variant?: 'card' | 'fullscreen';
   bottomPadding?: number;
+  courierPins?: boolean;
+  courierOrderStatus?: OrderStatus | null;
+  travelMode?: MapTravelMode | null;
 };
 
 function samePoint(a: LatLngPoint | null, b: LatLngPoint | null) {
@@ -31,7 +35,10 @@ function mapPropsEqual(prev: MapViewContainerProps, next: MapViewContainerProps)
     prev.isDark === next.isDark &&
     prev.colors === next.colors &&
     prev.variant === next.variant &&
-    prev.bottomPadding === next.bottomPadding
+    prev.bottomPadding === next.bottomPadding &&
+    prev.courierPins === next.courierPins &&
+    prev.courierOrderStatus === next.courierOrderStatus &&
+    prev.travelMode === next.travelMode
   );
 }
 

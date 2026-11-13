@@ -4,7 +4,6 @@ import MapViewContainer from '@/components/MapViewContainer';
 import OrderTrackingSheet from '@/components/OrderTrackingSheet';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
 import RestaurantSearch from '@/components/RestaurantSearch';
-import RoleLockView from '@/components/RoleLockView';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
@@ -25,20 +24,22 @@ import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
 import SafetySheetModal from '@/components/SafetySheetModal';
 import { theme, ThemeColors } from '@/constants/Colors';
+import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { Ionicons } from '@expo/vector-icons';
+import BottomSheet, {
+  BottomSheetBackdrop,
+  BottomSheetView,
+  type BottomSheetBackdropProps,
+} from '@gorhom/bottom-sheet';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Animated,
-  Dimensions,
-  Easing,
   Image,
   Modal,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -47,6 +48,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const BASE_DELIVERY_FEE_CENTS = 249;
@@ -56,7 +58,6 @@ const TOTAL_FEE_CENTS = BASE_DELIVERY_FEE_CENTS + PLATFORM_FEE_CENTS + DETOUR_FE
 const RECEIPT_PHOTO_BUCKETS = ['receipts', 'deliveries', 'dropoff-photos'] as const;
 
 configureOrderNotifications();
-const CHECKOUT_SHEET_SLIDE_DISTANCE = Math.min(Dimensions.get('window').height * 0.55, 520);
 
 function isMissingBucketError(error: { message?: string } | null) {
   const message = (error?.message ?? '').toLowerCase();
@@ -123,6 +124,13 @@ function statusMeta(status: OrderStatus) {
     default:
       return { label: 'Cancelled', tone: 'warning' as const };
   }
+}
+
+function isUnattendedDoorDrop(order: Order) {
+  return (
+    order.status === 'delivered' &&
+    (Boolean(order.unattended_dropoff) || Boolean(order.dropoff_photo_url?.trim()))
+  );
 }
 
 function requesterStatusCopy(status: OrderStatus) {
@@ -249,12 +257,12 @@ export default function RequesterScreen() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [checkoutVisible, setCheckoutVisible] = useState(false);
-  const [checkoutPresented, setCheckoutPresented] = useState(false);
   const [pickupName, setPickupName] = useState('');
   const [dropoffInstructions, setDropoffInstructions] = useState('');
   const [receiptPhotoUri, setReceiptPhotoUri] = useState<string | null>(null);
   const [receiptPhotoUrl, setReceiptPhotoUrl] = useState<string | null>(null);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
+  const [isPickerLoading, setIsPickerLoading] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('apple_pay');
   const [activeOrder, setActiveOrder] = useState<ActiveOrderView | null>(null);
   const [chatVisible, setChatVisible] = useState(false);
@@ -268,14 +276,10 @@ export default function RequesterScreen() {
   const walkerPoint = useWalkerLiveLocation(activeOrder?.order.walker_id);
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
-  const checkoutClosingRef = useRef(false);
-  const checkoutBackdropOpacity = useRef(new Animated.Value(0)).current;
-  const checkoutSheetY = useRef(new Animated.Value(CHECKOUT_SHEET_SLIDE_DISTANCE)).current;
   const [safetyVisible, setSafetyVisible] = useState(false);
   const [courierArrived, setCourierArrived] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [courierWalkLocked, setCourierWalkLocked] = useState(false);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
 
   useEffect(() => {
@@ -299,52 +303,21 @@ export default function RequesterScreen() {
     void ensureNotificationPermissions();
   }, [activeOrder?.order.id]);
 
-  useEffect(() => {
-    if (checkoutVisible) {
-      checkoutClosingRef.current = false;
-      setCheckoutPresented(true);
-      checkoutBackdropOpacity.setValue(0);
-      checkoutSheetY.setValue(CHECKOUT_SHEET_SLIDE_DISTANCE);
-      Animated.parallel([
-        Animated.timing(checkoutBackdropOpacity, {
-          toValue: 1,
-          duration: 200,
-          easing: Easing.out(Easing.quad),
-          useNativeDriver: true,
-        }),
-        Animated.timing(checkoutSheetY, {
-          toValue: 0,
-          duration: 280,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start();
-      return;
-    }
+  const checkoutSheetRef = useRef<BottomSheet>(null);
+  const checkoutOpenedRef = useRef(false);
+  const checkoutSnapPoints = useMemo(() => ['64%'], []);
 
-    if (!checkoutPresented || checkoutClosingRef.current) return;
-
-    checkoutClosingRef.current = true;
-    Animated.parallel([
-      Animated.timing(checkoutBackdropOpacity, {
-        toValue: 0,
-        duration: 180,
-        easing: Easing.in(Easing.quad),
-        useNativeDriver: true,
-      }),
-      Animated.timing(checkoutSheetY, {
-        toValue: CHECKOUT_SHEET_SLIDE_DISTANCE,
-        duration: 240,
-        easing: Easing.in(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start(({ finished }) => {
-      if (finished) {
-        setCheckoutPresented(false);
-        checkoutClosingRef.current = false;
-      }
-    });
-  }, [checkoutVisible, checkoutPresented, checkoutBackdropOpacity, checkoutSheetY]);
+  const renderCheckoutBackdrop = useCallback(
+    (props: BottomSheetBackdropProps) => (
+      <BottomSheetBackdrop
+        {...props}
+        disappearsOnIndex={-1}
+        appearsOnIndex={0}
+        pressBehavior={submitting || uploadingReceipt ? 'none' : 'close'}
+      />
+    ),
+    [submitting, uploadingReceipt]
+  );
 
   function clearReceiptPhoto() {
     setReceiptPhotoUri(null);
@@ -353,8 +326,16 @@ export default function RequesterScreen() {
   }
 
   function requestCheckoutClose() {
-    if (submitting || uploadingReceipt || checkoutClosingRef.current) return;
-    setCheckoutVisible(false);
+    if (submitting || uploadingReceipt) return;
+    checkoutSheetRef.current?.close();
+  }
+
+  function handleCheckoutSheetChange(index: number) {
+    if (index >= 0) checkoutOpenedRef.current = true;
+    if (index === -1 && checkoutOpenedRef.current) {
+      checkoutOpenedRef.current = false;
+      setCheckoutVisible(false);
+    }
   }
 
   useEffect(() => {
@@ -370,7 +351,6 @@ export default function RequesterScreen() {
     setCancelling(false);
     setSelectedRestaurantId(null);
     setSelectedDropoffId(null);
-    setCourierWalkLocked(false);
     resetFeedbackForm();
   }, [userId]);
 
@@ -470,34 +450,11 @@ export default function RequesterScreen() {
     setActiveOrder((current) => (current?.order.status === 'delivered' ? current : null));
   }, [applyIncomingOrder]);
 
-  const checkCourierWalkLock = useCallback(async () => {
-    if (!userId) {
-      setCourierWalkLocked(false);
-      return;
-    }
-
-    const { data, error } = await supabase
-      .from('active_walks')
-      .select('id')
-      .eq('walker_id', userId)
-      .gt('expires_at', new Date().toISOString())
-      .limit(1)
-      .maybeSingle();
-
-    if (error) {
-      console.warn('Failed to check courier walk lock:', error.message);
-      return;
-    }
-
-    setCourierWalkLocked(Boolean(data?.id));
-  }, [userId]);
-
   useFocusEffect(
     useCallback(() => {
       void loadCatalog();
       void fetchActiveOrder({ silent: true });
-      void checkCourierWalkLock();
-    }, [fetchActiveOrder, checkCourierWalkLock])
+    }, [fetchActiveOrder])
   );
 
   const handleOrderRealtime = useCallback(
@@ -741,9 +698,16 @@ export default function RequesterScreen() {
     throw lastError ?? new Error('Could not upload the order screenshot.');
   }
 
-  async function pickReceiptScreenshot() {
-    if (submitting || uploadingReceipt) return;
+  function pickReceiptScreenshot() {
+    if (submitting || uploadingReceipt || isPickerLoading) return;
 
+    setIsPickerLoading(true);
+    setTimeout(() => {
+      void openReceiptLibrary();
+    }, 50);
+  }
+
+  async function openReceiptLibrary() {
     try {
       const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (!permission.granted) {
@@ -755,10 +719,11 @@ export default function RequesterScreen() {
       }
 
       const result = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        allowsEditing: true,
-        aspect: [3, 4],
-        quality: 0.8,
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: false,
+        quality: 0.2,
+        selectionLimit: 1,
+        legacy: true,
       });
 
       if (result.canceled || !result.assets[0]?.uri) return;
@@ -781,19 +746,13 @@ export default function RequesterScreen() {
       setReceiptPhotoUrl(null);
       Alert.alert('Upload failed', err.message || 'Could not upload the order screenshot.');
     } finally {
+      setIsPickerLoading(false);
       setUploadingReceipt(false);
     }
   }
 
   async function openCheckout() {
     if (alertIfOffline(isConnected)) return;
-    if (courierWalkLocked) {
-      Alert.alert(
-        'Courier online',
-        'Go offline on the Courier tab before placing an order.'
-      );
-      return;
-    }
     if (!selectedRestaurantId || !selectedDropoffId) {
       Alert.alert('Selection Required', 'Please choose a restaurant and a dropoff dorm.');
       return;
@@ -806,14 +765,20 @@ export default function RequesterScreen() {
       return;
     }
 
+    if (!receiptPhotoUrl) {
+      Alert.alert(
+        'Order screenshot required',
+        'Upload a screenshot of your restaurant order confirmation before paying.'
+      );
+      return;
+    }
+
     const { data: userData, error: userError } = await supabase.auth.getUser();
     if (userError || !userData?.user) {
       Alert.alert('Authentication', 'Sign in is required before placing an order.');
       return;
     }
 
-    clearReceiptPhoto();
-    setDropoffInstructions('');
     setCheckoutVisible(true);
   }
 
@@ -993,12 +958,14 @@ export default function RequesterScreen() {
     Boolean(selectedRestaurantId) &&
     Boolean(selectedDropoffId) &&
     pickupName.trim().length > 0 &&
+    Boolean(receiptPhotoUrl) &&
+    !uploadingReceipt &&
     !submitting &&
     !loading &&
     isConnected;
   const contentStyle = [
     styles.content,
-    { paddingTop: 8, paddingBottom: 28 },
+    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
   ];
   const refreshControl = (
     <RefreshControl
@@ -1018,7 +985,12 @@ export default function RequesterScreen() {
   if (loading) {
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
-        <View style={[styles.centered, { backgroundColor: colors.background }]}>
+        <View
+          style={[
+            styles.centered,
+            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT },
+          ]}
+        >
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loadingLabel, { color: colors.muted }]}>
             Loading campus kitchens…
@@ -1028,7 +1000,7 @@ export default function RequesterScreen() {
     );
   }
 
-  if (activeOrder && activeOrder.order.status === 'delivered') {
+  if (activeOrder && activeOrder.order.status === 'delivered' && !isUnattendedDoorDrop(activeOrder.order)) {
     const selectedTipCents = tipAmountCents();
 
     return (
@@ -1195,9 +1167,11 @@ export default function RequesterScreen() {
   }
 
   if (activeOrder) {
-    const statusCopy =
-      activeOrder.order.status === 'arrived' ||
-      (courierArrived && activeOrder.order.status === 'picked_up')
+    const unattendedDropoff = isUnattendedDoorDrop(activeOrder.order);
+    const statusCopy = unattendedDropoff
+      ? 'Delivered: Dropped off at door. Please pick up ASAP!'
+      : activeOrder.order.status === 'arrived' ||
+          (courierArrived && activeOrder.order.status === 'picked_up')
         ? requesterStatusCopy('arrived')
         : requesterStatusCopy(activeOrder.order.status);
     const pickupName = activeOrder.order.pickup_name?.trim() || 'Not provided';
@@ -1226,12 +1200,16 @@ export default function RequesterScreen() {
             restaurantName={activeOrder.restaurantName}
             pickupName={pickupName}
             orderStatus={
-              courierArrived && activeOrder.order.status === 'picked_up'
-                ? 'arrived'
-                : activeOrder.order.status
+              unattendedDropoff
+                ? 'delivered'
+                : courierArrived && activeOrder.order.status === 'picked_up'
+                  ? 'arrived'
+                  : activeOrder.order.status
             }
             statusCopy={statusCopy}
             pickupCode={showPickupCode ? activeOrder.order.pickup_code : null}
+            unattendedDropoff={unattendedDropoff}
+            dropoffPhotoUrl={activeOrder.order.dropoff_photo_url}
             isPendingMatch={activeOrder.order.status === 'pending_match'}
             waitingForWalkerGps={waitingForWalkerGps}
             cancelling={cancelling}
@@ -1272,9 +1250,6 @@ export default function RequesterScreen() {
       alwaysBounceVertical
       refreshControl={refreshControl}
     >
-      {courierWalkLocked ? (
-        <RoleLockView message="You are currently online as a Courier. Go offline to place an order." />
-      ) : (
       <>
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
       <RestaurantSearch
@@ -1308,6 +1283,74 @@ export default function RequesterScreen() {
         <Text style={[styles.hint, { color: colors.hint }]}>
           Required. Your Hopper uses this name to claim the bag at the restaurant.
         </Text>
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: colors.text }]}>Drop-off instructions (optional)</Text>
+      <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+        <TextInput
+          value={dropoffInstructions}
+          onChangeText={setDropoffInstructions}
+          placeholder="e.g., Meet at the main lobby, I'm wearing a red jacket"
+          placeholderTextColor={colors.hint}
+          autoCapitalize="sentences"
+          autoCorrect
+          maxLength={240}
+          multiline
+          style={[
+            styles.instructionsInput,
+            { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
+          ]}
+        />
+      </View>
+
+      <Text style={[styles.sectionLabel, { color: colors.text }]}>Screenshot</Text>
+      <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+        <Text style={[styles.hint, { color: colors.hint, marginBottom: 12 }]}>
+          Required. Show your restaurant confirmation so the Hopper can claim the right bag.
+        </Text>
+        {receiptPhotoUri ? (
+          <View style={styles.receiptPreviewWrap}>
+            <Image source={{ uri: receiptPhotoUri }} style={styles.receiptPreview} />
+            <TouchableOpacity
+              onPress={pickReceiptScreenshot}
+              disabled={uploadingReceipt || isPickerLoading}
+              activeOpacity={0.85}
+              style={[
+                styles.receiptReplaceBtn,
+                { borderColor: colors.border, backgroundColor: colors.inputBg },
+              ]}
+            >
+              {uploadingReceipt || isPickerLoading ? (
+                <ActivityIndicator color={colors.text} />
+              ) : (
+                <Text style={[styles.receiptReplaceText, { color: colors.text }]}>
+                  Replace screenshot
+                </Text>
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : (
+          <TouchableOpacity
+            onPress={pickReceiptScreenshot}
+            disabled={uploadingReceipt || isPickerLoading}
+            activeOpacity={0.85}
+            style={[
+              styles.receiptUploadBtn,
+              { borderColor: colors.border, backgroundColor: colors.inputBg },
+            ]}
+          >
+            {uploadingReceipt || isPickerLoading ? (
+              <ActivityIndicator color={colors.text} />
+            ) : (
+              <>
+                <Ionicons name="image-outline" size={22} color={colors.text} />
+                <Text style={[styles.receiptUploadText, { color: colors.text }]}>
+                  Choose screenshot
+                </Text>
+              </>
+            )}
+          </TouchableOpacity>
+        )}
       </View>
 
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
@@ -1348,35 +1391,28 @@ export default function RequesterScreen() {
         <Text style={[styles.buttonText, { color: colors.buttonText }]}>Place delivery order</Text>
       </TouchableOpacity>
       </>
-      )}
+    </ScrollView>
 
       <Modal
-        visible={checkoutPresented}
+        visible={checkoutVisible}
         transparent
         animationType="none"
+        statusBarTranslucent
         onRequestClose={requestCheckoutClose}
       >
-        <View style={styles.checkoutRoot}>
-          <Animated.View
-            style={[styles.checkoutBackdropLayer, { opacity: checkoutBackdropOpacity }]}
-            pointerEvents="auto"
+        <GestureHandlerRootView style={styles.checkoutRoot}>
+          <BottomSheet
+            ref={checkoutSheetRef}
+            index={0}
+            snapPoints={checkoutSnapPoints}
+            enablePanDownToClose={!submitting && !uploadingReceipt}
+            enableContentPanningGesture
+            onChange={handleCheckoutSheetChange}
+            backdropComponent={renderCheckoutBackdrop}
+            handleIndicatorStyle={[styles.sheetHandle, { backgroundColor: colors.track }]}
+            backgroundStyle={[styles.sheetBackground, { backgroundColor: colors.card }]}
           >
-            <Pressable style={styles.checkoutBackdropFill} onPress={requestCheckoutClose} />
-          </Animated.View>
-
-          <View style={styles.sheetRoot} pointerEvents="box-none">
-            <Animated.View
-              style={[
-                styles.sheet,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  paddingBottom: insets.bottom + 16,
-                  transform: [{ translateY: checkoutSheetY }],
-                },
-              ]}
-            >
-            <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
+            <BottomSheetView style={[styles.sheetContent, { paddingBottom: insets.bottom + 16 }]}>
             <View style={styles.sheetHeader}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Checkout</Text>
               <TouchableOpacity
@@ -1387,104 +1423,6 @@ export default function RequesterScreen() {
                 <Ionicons name="close" size={22} color={colors.muted} />
               </TouchableOpacity>
             </View>
-            <Text style={[styles.sheetMerchant, { color: colors.muted }]}>Campus Corridor</Text>
-
-            <Text style={[styles.methodLabel, { color: colors.muted }]}>Pickup name</Text>
-            <TextInput
-              value={pickupName}
-              onChangeText={setPickupName}
-              placeholder="e.g., John D. (as placed on Chipotle app)"
-              placeholderTextColor={colors.hint}
-              autoCapitalize="words"
-              autoCorrect={false}
-              maxLength={80}
-              editable={!submitting}
-              style={[
-                styles.nameInput,
-                {
-                  color: colors.text,
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.border,
-                  marginBottom: 16,
-                },
-              ]}
-            />
-
-            <Text style={[styles.methodLabel, { color: colors.muted }]}>
-              Drop-off instructions (optional)
-            </Text>
-            <TextInput
-              value={dropoffInstructions}
-              onChangeText={setDropoffInstructions}
-              placeholder="e.g., Leave at side door, call when outside"
-              placeholderTextColor={colors.hint}
-              autoCapitalize="sentences"
-              autoCorrect
-              maxLength={240}
-              multiline
-              editable={!submitting}
-              style={[
-                styles.instructionsInput,
-                {
-                  color: colors.text,
-                  backgroundColor: colors.inputBg,
-                  borderColor: colors.border,
-                },
-              ]}
-            />
-
-            <Text style={[styles.methodLabel, { color: colors.muted }]}>
-              Upload order screenshot
-            </Text>
-            <Text style={[styles.receiptHint, { color: colors.hint }]}>
-              Required. Show your restaurant confirmation so the Hopper can claim the right bag.
-            </Text>
-            {receiptPhotoUri ? (
-              <View style={styles.receiptPreviewWrap}>
-                <Image source={{ uri: receiptPhotoUri }} style={styles.receiptPreview} />
-                <TouchableOpacity
-                  onPress={pickReceiptScreenshot}
-                  disabled={submitting || uploadingReceipt}
-                  activeOpacity={0.85}
-                  style={[
-                    styles.receiptReplaceBtn,
-                    { borderColor: colors.border, backgroundColor: colors.inputBg },
-                  ]}
-                >
-                  {uploadingReceipt ? (
-                    <ActivityIndicator color={colors.text} />
-                  ) : (
-                    <Text style={[styles.receiptReplaceText, { color: colors.text }]}>
-                      Replace screenshot
-                    </Text>
-                  )}
-                </TouchableOpacity>
-              </View>
-            ) : (
-              <TouchableOpacity
-                onPress={pickReceiptScreenshot}
-                disabled={submitting || uploadingReceipt}
-                activeOpacity={0.85}
-                style={[
-                  styles.receiptUploadBtn,
-                  {
-                    borderColor: colors.border,
-                    backgroundColor: colors.inputBg,
-                  },
-                ]}
-              >
-                {uploadingReceipt ? (
-                  <ActivityIndicator color={colors.text} />
-                ) : (
-                  <>
-                    <Ionicons name="image-outline" size={22} color={colors.text} />
-                    <Text style={[styles.receiptUploadText, { color: colors.text }]}>
-                      Choose screenshot
-                    </Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            )}
 
             <View style={[styles.sheetCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
               <View style={styles.priceRow}>
@@ -1595,11 +1533,10 @@ export default function RequesterScreen() {
                 </Text>
               )}
             </TouchableOpacity>
-            </Animated.View>
-          </View>
-        </View>
+            </BottomSheetView>
+          </BottomSheet>
+        </GestureHandlerRootView>
       </Modal>
-    </ScrollView>
     </SafeAreaView>
   );
 }
@@ -1923,37 +1860,24 @@ const styles = StyleSheet.create({
   checkoutRoot: {
     flex: 1,
   },
-  checkoutBackdropLayer: {
-    ...StyleSheet.absoluteFill,
-  },
-  checkoutBackdropFill: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-  },
-  sheetRoot: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheet: {
+  sheetBackground: {
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
-    borderWidth: 1,
-    borderBottomWidth: 0,
-    paddingHorizontal: 20,
-    paddingTop: 10,
   },
   sheetHandle: {
-    alignSelf: 'center',
     width: 40,
     height: 5,
     borderRadius: 999,
-    marginBottom: 14,
+  },
+  sheetContent: {
+    paddingHorizontal: 20,
+    paddingTop: 4,
   },
   sheetHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 4,
+    marginBottom: 16,
   },
   sheetTitle: {
     fontSize: 22,

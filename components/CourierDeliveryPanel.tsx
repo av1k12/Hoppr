@@ -1,9 +1,14 @@
 import CachedImage from '@/components/CachedImage';
 import { ThemeColors } from '@/constants/Colors';
+import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { OrderStatus } from '@/types/database';
+import BottomSheet, { BottomSheetScrollView, BottomSheetTextInput } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
+import { type ReactNode, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,6 +29,7 @@ export type CourierDeliveryPanelProps = {
   dropoffInstructions?: string | null;
   pickupName: string;
   statusCopy: string;
+  receiptPhotoUrl?: string | null;
   pickupPhotoUri: string | null;
   photoError: string | null;
   pickupInput: string;
@@ -34,14 +40,19 @@ export type CourierDeliveryPanelProps = {
   isConnected: boolean;
   chatUnread?: boolean;
   onOpenChat: () => void;
-  onOpenSafety: () => void;
   onReleaseOrder: () => void;
   onCapturePhoto: () => void;
   onConfirmPickup: () => void;
   onArriveAtDorm: () => void;
   onCompleteDelivery: () => void;
   onChangePickupInput: (value: string) => void;
+  map?: ReactNode;
+  /** `sheet` floats over the fullscreen courier map. `screen` is the standalone layout. */
+  presentation?: 'screen' | 'sheet';
 };
+
+const DELIVERY_SNAP_POINTS = ['45%', '85%'];
+const SHEET_HANDLE_HEIGHT = 56;
 
 export default function CourierDeliveryPanel({
   colors,
@@ -52,6 +63,7 @@ export default function CourierDeliveryPanel({
   dropoffInstructions = null,
   pickupName,
   statusCopy,
+  receiptPhotoUrl = null,
   pickupPhotoUri,
   photoError,
   pickupInput,
@@ -62,45 +74,51 @@ export default function CourierDeliveryPanel({
   isConnected,
   chatUnread = false,
   onOpenChat,
-  onOpenSafety,
   onReleaseOrder,
   onCapturePhoto,
   onConfirmPickup,
   onArriveAtDorm,
   onCompleteDelivery,
   onChangePickupInput,
+  map = null,
+  presentation = 'screen',
 }: CourierDeliveryPanelProps) {
   const insets = useSafeAreaInsets();
   const title =
     phase === 'matched'
       ? `Pickup for ${pickupName}`
       : `Delivering to ${dropoffDestination}`;
-
-  return (
-    <View style={[styles.screen, { backgroundColor: colors.background }]}>
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={[
-          styles.content,
-          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
+  const sheet = presentation === 'sheet';
+  const PinInput = sheet ? BottomSheetTextInput : TextInput;
+  const Scroll = sheet ? BottomSheetScrollView : ScrollView;
+  const [summaryHeight, setSummaryHeight] = useState(0);
+  const [isScreenshotVisible, setIsScreenshotVisible] = useState(false);
+  const screenshotUrl = receiptPhotoUrl?.trim() || null;
+  const showScreenshot = Boolean(screenshotUrl);
+  const snapPoints = useMemo(
+    () => (summaryHeight > 0 ? [summaryHeight + SHEET_HANDLE_HEIGHT, '85%'] : DELIVERY_SNAP_POINTS),
+    [summaryHeight]
+  );
+  const body = (
+    <>
+        <View
+          onLayout={
+            sheet
+              ? (event) => {
+                  const next = Math.ceil(event.nativeEvent.layout.height);
+                  setSummaryHeight((current) => (current === next ? current : next));
+                }
+              : undefined
+          }
+        >
         <View style={styles.topBar}>
           <View style={styles.topCopy}>
             <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
             <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
           </View>
-          <TouchableOpacity
-            onPress={onOpenSafety}
-            activeOpacity={0.85}
-            style={[styles.safetyBtn, { backgroundColor: colors.errorSoft, borderColor: colors.error }]}
-            hitSlop={8}
-          >
-            <Ionicons name="shield-checkmark" size={18} color={colors.error} />
-          </TouchableOpacity>
         </View>
+
+        {sheet ? null : map}
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
           <View style={styles.detailRow}>
@@ -117,28 +135,25 @@ export default function CourierDeliveryPanel({
               <Text style={[styles.detailValue, { color: colors.text }]}>{pickupLocation}</Text>
             </View>
           </View>
-          <View style={styles.detailRow}>
+          <View style={[styles.detailRow, styles.detailRowLast]}>
             <Ionicons name="home-outline" size={18} color={colors.muted} />
             <View style={styles.detailCopy}>
               <Text style={[styles.detailValue, { color: colors.text }]}>{dropoffDestination}</Text>
             </View>
           </View>
-          {dropoffInstructions?.trim() ? (
-            <View
-              style={[
-                styles.instructionsCard,
-                { backgroundColor: colors.infoSoft, borderColor: colors.border },
-              ]}
-            >
-              <Text style={[styles.instructionsLabel, { color: colors.muted }]}>
-                Drop-off instructions
-              </Text>
-              <Text style={[styles.instructionsText, { color: colors.text }]}>
-                {dropoffInstructions.trim()}
-              </Text>
-            </View>
-          ) : null}
 
+          {showScreenshot ? (
+            <TouchableOpacity
+              onPress={() => setIsScreenshotVisible(true)}
+              activeOpacity={0.85}
+              style={[styles.secondaryBtn, styles.screenshotButton]}
+            >
+              <Ionicons name="image-outline" size={16} color="#FFFFFF" />
+              <Text style={[styles.secondaryBtnText, styles.screenshotButtonText]}>
+                View Order Screenshot
+              </Text>
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity
             onPress={onOpenChat}
             activeOpacity={0.85}
@@ -148,6 +163,24 @@ export default function CourierDeliveryPanel({
             <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Chat with Requester</Text>
             {chatUnread ? <View style={styles.unreadDot} /> : null}
           </TouchableOpacity>
+        </View>
+        </View>
+
+        {dropoffInstructions?.trim() ? (
+          <View
+            style={[
+              styles.instructionsCard,
+              { backgroundColor: colors.infoSoft, borderColor: colors.border },
+            ]}
+          >
+            <Text style={[styles.instructionsLabel, { color: colors.muted }]}>
+              Drop-off instructions
+            </Text>
+            <Text style={[styles.instructionsText, { color: colors.text }]}>
+              {dropoffInstructions.trim()}
+            </Text>
+          </View>
+        ) : null}
 
           {phase === 'matched' ? (
             <>
@@ -230,7 +263,7 @@ export default function CourierDeliveryPanel({
               <Text style={[styles.sectionHint, { color: colors.muted }]}>
                 Ask the requester for their 4-digit PIN to complete the handoff.
               </Text>
-              <TextInput
+              <PinInput
                 value={pickupInput}
                 onChangeText={onChangePickupInput}
                 keyboardType="number-pad"
@@ -274,7 +307,6 @@ export default function CourierDeliveryPanel({
               </TouchableOpacity>
             </>
           ) : null}
-        </View>
 
         {phase === 'on_the_way' ? (
           <TouchableOpacity
@@ -297,7 +329,73 @@ export default function CourierDeliveryPanel({
             )}
           </TouchableOpacity>
         ) : null}
-      </ScrollView>
+    </>
+  );
+
+  const screenshotModal = screenshotUrl ? (
+    <Modal
+      visible={isScreenshotVisible}
+      transparent
+      animationType="fade"
+      statusBarTranslucent
+      onRequestClose={() => setIsScreenshotVisible(false)}
+    >
+      <View style={styles.screenshotRoot}>
+        <Image source={{ uri: screenshotUrl }} style={styles.screenshotImage} resizeMode="contain" />
+        <TouchableOpacity
+          onPress={() => setIsScreenshotVisible(false)}
+          hitSlop={12}
+          style={styles.screenshotClose}
+          accessibilityRole="button"
+          accessibilityLabel="Close order screenshot"
+        >
+          <Ionicons name="close" size={28} color="#FFFFFF" />
+        </TouchableOpacity>
+      </View>
+    </Modal>
+  ) : null;
+
+  if (sheet) {
+    return (
+      <View style={styles.sheetHost} pointerEvents="box-none">
+        <BottomSheet
+          index={0}
+          snapPoints={snapPoints}
+          bottomInset={TAB_BAR_HEIGHT}
+          enablePanDownToClose={false}
+          enableContentPanningGesture
+          keyboardBehavior="interactive"
+          backgroundStyle={styles.sheetBackground}
+          handleIndicatorStyle={styles.sheetHandle}
+          style={styles.sheetShadow}
+        >
+          <Scroll
+            contentContainerStyle={styles.sheetContent}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            {body}
+          </Scroll>
+        </BottomSheet>
+        {screenshotModal}
+      </View>
+    );
+  }
+
+  return (
+    <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <Scroll
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.content,
+          { paddingTop: insets.top + 16, paddingBottom: insets.bottom + TAB_BAR_HEIGHT + 24 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {body}
+      </Scroll>
+      {screenshotModal}
     </View>
   );
 }
@@ -305,6 +403,47 @@ export default function CourierDeliveryPanel({
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
+  },
+  sheetHost: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    zIndex: 12,
+  },
+  sheetBackground: {
+    backgroundColor: '#FFFFFF',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+  },
+  sheetHandle: {
+    backgroundColor: '#E5E7EB',
+    width: 40,
+  },
+  sheetShadow: {
+    shadowColor: '#0F172A',
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 12,
+  },
+  sheetContent: {
+    paddingHorizontal: 20,
+    paddingBottom: 24,
+  },
+  screenshotRoot: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  screenshotImage: {
+    flex: 1,
+  },
+  screenshotClose: {
+    position: 'absolute',
+    top: 50,
+    right: 20,
+    zIndex: 10,
   },
   scroll: {
     flex: 1,
@@ -331,14 +470,6 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     marginTop: 6,
   },
-  safetyBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   card: {
     borderRadius: 20,
     borderWidth: 1,
@@ -349,6 +480,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
     marginBottom: 14,
+  },
+  detailRowLast: {
+    marginBottom: 4,
   },
   detailCopy: {
     flex: 1,
@@ -363,6 +497,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 12,
+    marginTop: 14,
     marginBottom: 10,
     gap: 4,
   },
@@ -393,6 +528,14 @@ const styles = StyleSheet.create({
   secondaryBtnText: {
     fontSize: 15,
     fontWeight: '600',
+  },
+  screenshotButton: {
+    marginTop: 10,
+    backgroundColor: '#FF5A1F',
+    borderColor: '#FF5A1F',
+  },
+  screenshotButtonText: {
+    color: '#FFFFFF',
   },
   unreadDot: {
     position: 'absolute',

@@ -52,6 +52,8 @@ export interface ActiveWalk {
   } | null;
   destination_node_id: string;
   detour_tolerance_meters: number;
+  /** walking, or bicycling for bike and electric scooter. */
+  travel_mode?: 'walking' | 'bicycling' | null;
   expires_at: string;
   is_matched: boolean;
   created_at: string;
@@ -73,6 +75,8 @@ export interface Order {
   stripe_payment_intent_id?: string | null;
   pickup_photo_url?: string | null;
   dropoff_photo_url?: string | null;
+  /** True when the courier photographed an unattended door drop. */
+  unattended_dropoff?: boolean | null;
   receipt_photo_url?: string | null;
   matched_at?: string | null;
   rating?: number | null;

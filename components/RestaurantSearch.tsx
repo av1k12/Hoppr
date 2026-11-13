@@ -139,27 +139,31 @@ function ResultRow({
       onPress={onPress}
       activeOpacity={0.85}
       style={[
-        styles.resultRow,
+        selected ? styles.selectedRow : styles.resultRow,
+        selected ? styles.selectedResult : null,
         {
-          backgroundColor: selected ? colors.accentSoft : '#FFFFFF',
-          borderColor: selected ? colors.accent : colors.border,
+          backgroundColor: selected ? '#FF5A1F' : '#FFFFFF',
+          borderColor: selected ? '#FF5A1F' : colors.border,
         },
       ]}
     >
-      <Ionicons
-        name="fast-food-outline"
-        size={18}
-        color={selected ? colors.accent : colors.muted}
-      />
+      {selected ? (
+        <View style={[styles.iconChip, { backgroundColor: 'rgba(255,255,255,0.22)' }]}>
+          <Ionicons name="fast-food-outline" size={18} color="#FFFFFF" />
+        </View>
+      ) : (
+        <Ionicons name="fast-food-outline" size={18} color={colors.muted} />
+      )}
       <Text
-        style={[styles.resultName, { color: selected ? colors.accentText : colors.text }]}
+        style={[
+          selected ? styles.selectTitle : styles.resultName,
+          { color: selected ? '#FFFFFF' : colors.text, flex: 1 },
+        ]}
         numberOfLines={1}
       >
         {name}
       </Text>
-      {selected ? (
-        <Ionicons name="checkmark-circle" size={18} color={colors.accent} />
-      ) : null}
+      {selected ? <Ionicons name="checkmark-circle" size={20} color="#FFFFFF" /> : null}
     </TouchableOpacity>
   );
 }
@@ -212,6 +216,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
     marginTop: 10,
+  },
+  selectedResult: {
+    marginTop: 0,
   },
   iconChip: {
     width: 36,

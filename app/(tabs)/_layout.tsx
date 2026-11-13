@@ -1,8 +1,9 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet } from 'react-native';
 
 export default function TabLayout() {
   const colorScheme = useColorScheme() ?? 'light';
@@ -24,11 +25,13 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Courier',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconWrap, focused && { backgroundColor: colors.accentSoft }]}>
-              <Ionicons name={focused ? 'walk' : 'walk-outline'} size={22} color={color} />
-            </View>
+          title: 'Hop',
+          tabBarIcon: ({ color }) => (
+            <Ionicons
+              name="walk-outline"
+              size={22}
+              color={typeof color === 'string' ? color : colors.tabInactive}
+            />
           ),
         }}
       />
@@ -36,10 +39,12 @@ export default function TabLayout() {
         name="two"
         options={{
           title: 'Order',
-          tabBarIcon: ({ color, focused }) => (
-            <View style={[styles.iconWrap, focused && { backgroundColor: colors.accentSoft }]}>
-              <Ionicons name={focused ? 'fast-food' : 'fast-food-outline'} size={22} color={color} />
-            </View>
+          tabBarIcon: ({ color }) => (
+            <Ionicons
+              name="fast-food-outline"
+              size={22}
+              color={typeof color === 'string' ? color : colors.tabInactive}
+            />
           ),
         }}
       />
@@ -49,12 +54,15 @@ export default function TabLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
+    position: 'absolute',
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
-    borderTopColor: '#E5E7EB',
-    height: 84,
+    borderTopColor: '#F1F5F9',
+    height: TAB_BAR_HEIGHT,
     paddingTop: 8,
     paddingBottom: 10,
+    elevation: 0,
+    shadowOpacity: 0,
   },
   tabItem: {
     borderRadius: 16,
@@ -64,12 +72,5 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: 0.4,
     marginTop: 2,
-  },
-  iconWrap: {
-    width: 36,
-    height: 28,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
 });

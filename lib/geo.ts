@@ -14,6 +14,36 @@ function pointFromLngLat(longitude: unknown, latitude: unknown): LatLngPoint | n
   return { latitude: lat, longitude: lng };
 }
 
+/** Decode PostGIS EWKB hex for a 2D Point (with optional SRID). */
+function parseEwkbPointHex(hex: string): LatLngPoint | null {
+  const clean = hex.replace(/\s/g, '');
+  if (!/^[0-9a-fA-F]+$/.test(clean) || clean.length < 42) return null;
+
+  try {
+    const bytes = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < clean.length; i += 2) {
+      bytes[i / 2] = parseInt(clean.slice(i, i + 2), 16);
+    }
+
+    const littleEndian = bytes[0] === 1;
+    const view = new DataView(bytes.buffer);
+    const rawType = view.getUint32(1, littleEndian);
+    const hasSrid = (rawType & 0x20000000) !== 0;
+    const geomType = rawType & 0xff;
+    if (geomType !== 1) return null; // Point only
+
+    let offset = 5;
+    if (hasSrid) offset += 4;
+
+    if (offset + 16 > bytes.length) return null;
+    const longitude = view.getFloat64(offset, littleEndian);
+    const latitude = view.getFloat64(offset + 8, littleEndian);
+    return pointFromLngLat(longitude, latitude);
+  } catch {
+    return null;
+  }
+}
+
 export function parseGeoPoint(value: unknown): LatLngPoint | null {
   if (value == null) return null;
 
@@ -25,13 +55,21 @@ export function parseGeoPoint(value: unknown): LatLngPoint | null {
       try {
         return parseGeoPoint(JSON.parse(trimmed));
       } catch {
-        // fall through to WKT / EWKT
+        // fall through to WKT / EWKT / EWKB
       }
     }
 
     const match = trimmed.match(/POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/i);
-    if (!match) return null;
-    return pointFromLngLat(match[1], match[2]);
+    if (match) return pointFromLngLat(match[1], match[2]);
+
+    const ewkb = parseEwkbPointHex(trimmed);
+    if (ewkb) return ewkb;
+
+    return null;
+  }
+
+  if (Array.isArray(value) && value.length >= 2) {
+    return pointFromLngLat(value[0], value[1]);
   }
 
   if (typeof value !== 'object') return null;
@@ -46,6 +84,12 @@ export function parseGeoPoint(value: unknown): LatLngPoint | null {
     lng?: unknown;
     lat?: unknown;
   };
+
+  // GeoJSON Feature wrapper from some PostGIS / PostgREST responses.
+  if (record.type === 'Feature' && record.geometry) {
+    const featurePoint = parseGeoPoint(record.geometry);
+    if (featurePoint) return featurePoint;
+  }
 
   if (Array.isArray(record.coordinates) && record.coordinates.length >= 2) {
     const point = pointFromLngLat(record.coordinates[0], record.coordinates[1]);

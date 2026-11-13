@@ -209,11 +209,7 @@ export default function VerifyResetScreen() {
         />
         {codeError ? (
           <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
-        ) : (
-          <Text style={[styles.hint, { color: colors.hint }]}>
-            Check your campus inbox for the 4-digit code.
-          </Text>
-        )}
+        ) : null}
 
         <Text style={[styles.fieldLabel, { color: colors.muted }]}>New Password</Text>
         <TextInput
@@ -246,11 +242,7 @@ export default function VerifyResetScreen() {
         />
         {passwordError ? (
           <Text style={[styles.errorText, { color: colors.error }]}>{passwordError}</Text>
-        ) : (
-          <Text style={[styles.hint, { color: colors.hint }]}>
-            Choose a new password for your Hoppr account.
-          </Text>
-        )}
+        ) : null}
 
         <TouchableOpacity
           onPress={handleConfirmReset}
@@ -317,7 +309,7 @@ const styles = StyleSheet.create({
   lead: {
     fontSize: 14,
     lineHeight: 21,
-    marginBottom: 20,
+    marginBottom: 24,
   },
   fieldLabel: {
     fontSize: 11,
@@ -333,7 +325,7 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     fontSize: 16,
     fontWeight: '600',
-    marginBottom: 8,
+    marginBottom: 16,
     letterSpacing: 0,
   },
   codeInput: {
@@ -344,13 +336,10 @@ const styles = StyleSheet.create({
   passwordInput: {
     letterSpacing: 0,
   },
-  hint: {
-    fontSize: 13,
-    marginBottom: 16,
-  },
   errorText: {
     fontSize: 13,
     fontWeight: '600',
+    marginTop: -8,
     marginBottom: 16,
   },
   button: {

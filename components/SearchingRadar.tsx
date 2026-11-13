@@ -5,9 +5,11 @@ import { Animated, StyleSheet, Text, View } from 'react-native';
 export default function SearchingRadar({
   colors,
   label = 'Searching nearby walkers…',
+  compact = false,
 }: {
   colors: ThemeColors;
   label?: string;
+  compact?: boolean;
 }) {
   const pulseA = useRef(new Animated.Value(0)).current;
   const pulseB = useRef(new Animated.Value(0)).current;
@@ -37,25 +39,30 @@ export default function SearchingRadar({
     return () => loops.forEach((loop) => loop.stop());
   }, [pulseA, pulseB, pulseC]);
 
+  const size = compact ? 32 : 120;
+  const tint = compact ? colors.accent : colors.warning;
+
   return (
-    <View style={styles.wrap}>
-      <View style={styles.radar}>
+    <View style={[styles.wrap, compact && styles.wrapCompact]}>
+      <View style={[styles.radar, { width: size, height: size }]}>
         {pulses.map((value, index) => (
           <Animated.View
             key={index}
             style={[
               styles.ring,
               {
-                borderColor: colors.warning,
+                width: size,
+                height: size,
+                borderColor: tint,
                 opacity: value.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [0.42, 0],
+                  outputRange: [0.45, 0],
                 }),
                 transform: [
                   {
                     scale: value.interpolate({
                       inputRange: [0, 1],
-                      outputRange: [0.35, 1.2],
+                      outputRange: [0.35, 1.15],
                     }),
                   },
                 ],
@@ -63,9 +70,14 @@ export default function SearchingRadar({
             ]}
           />
         ))}
-        <View style={[styles.core, { backgroundColor: colors.warning }]} />
+        <View
+          style={[
+            compact ? styles.coreCompact : styles.core,
+            { backgroundColor: tint },
+          ]}
+        />
       </View>
-      <Text style={[styles.label, { color: colors.muted }]}>{label}</Text>
+      {compact ? null : <Text style={[styles.label, { color: colors.muted }]}>{label}</Text>}
     </View>
   );
 }
@@ -76,22 +88,27 @@ const styles = StyleSheet.create({
     marginTop: 18,
     marginBottom: 4,
   },
+  wrapCompact: {
+    marginTop: 0,
+    marginBottom: 0,
+  },
   radar: {
-    width: 120,
-    height: 120,
     alignItems: 'center',
     justifyContent: 'center',
   },
   ring: {
     position: 'absolute',
-    width: 120,
-    height: 120,
     borderRadius: 999,
-    borderWidth: 2,
+    borderWidth: 1.5,
   },
   core: {
     width: 14,
     height: 14,
+    borderRadius: 999,
+  },
+  coreCompact: {
+    width: 8,
+    height: 8,
     borderRadius: 999,
   },
   label: {
