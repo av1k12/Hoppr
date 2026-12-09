@@ -1,8 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import type { User } from '@supabase/supabase-js';
 
-export const DEV_TEST_EMAIL = 'test@campus.edu';
-export const DEV_TEST_PASSWORD = '***REMOVED***';
+export const DEV_TEST_EMAIL = process.env.EXPO_PUBLIC_DEV_TEST_EMAIL ?? '';
+export const DEV_TEST_PASSWORD = process.env.EXPO_PUBLIC_DEV_TEST_PASSWORD ?? '';
 
 async function ensureProfileRow(user: User) {
   const { data } = await supabase.from('profiles').select('id').eq('id', user.id).maybeSingle();
