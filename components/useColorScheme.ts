@@ -9,5 +9,5 @@ export const useColorScheme = () => {
     return appearance;
   }
 
-  return coreScheme === 'unspecified' ? 'light' : coreScheme;
+  return coreScheme ?? 'light';
 };

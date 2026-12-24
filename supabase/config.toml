@@ -6,3 +6,42 @@ verify_jwt = true
 
 [functions.verify-campus-code]
 verify_jwt = true
+
+[functions.create-payment-intent]
+verify_jwt = true
+
+[functions.complete-delivery]
+verify_jwt = true
+
+[functions.send-push]
+verify_jwt = true
+
+[functions.confirm-order-payment]
+verify_jwt = true
+
+[functions.release-order]
+verify_jwt = true
+
+[functions.create-connect-account]
+verify_jwt = true
+
+[functions.payout-walker]
+verify_jwt = true
+
+[functions.refund-order]
+verify_jwt = true
+
+[functions.fail-delivery]
+verify_jwt = true
+
+[functions.reset-pickup-code]
+verify_jwt = true
+
+[functions.pin-lockout-status]
+verify_jwt = true
+
+[functions.sweep-stale-orders]
+verify_jwt = false
+
+[functions.stripe-webhook]
+verify_jwt = false

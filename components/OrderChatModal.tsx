@@ -33,6 +33,13 @@ function formatMessageTime(iso: string) {
   return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 }
 
+/** One-tap messages for the common dropoff-access cases (no typing). */
+const QUICK_REPLIES = [
+  "I'm at the gate",
+  "I'm outside the dorm entrance",
+  'The gate code is in the order notes',
+] as const;
+
 export default function OrderChatModal({ orderId, visible, onClose }: OrderChatModalProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
@@ -118,8 +125,8 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
     return () => clearTimeout(timer);
   }, [messages, visible]);
 
-  async function handleSend() {
-    const body = draft.trim();
+  async function handleSend(presetBody?: string) {
+    const body = (presetBody ?? draft).trim();
     if (!body || !orderId || sending) return;
 
     const { data: userData } = await supabase.auth.getUser();
@@ -225,6 +232,20 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
           />
         )}
 
+        <View style={[styles.quickReplies, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+          {QUICK_REPLIES.map((reply) => (
+            <TouchableOpacity
+              key={reply}
+              onPress={() => void handleSend(reply)}
+              disabled={sending}
+              activeOpacity={0.85}
+              style={[styles.quickChip, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
+            >
+              <Text style={[styles.quickChipText, { color: colors.text }]}>{reply}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
         <View
           style={[
             styles.composer,
@@ -253,7 +274,7 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
             ]}
           />
           <TouchableOpacity
-            onPress={handleSend}
+            onPress={() => void handleSend()}
             disabled={sending || draft.trim().length === 0}
             activeOpacity={0.85}
             style={[
@@ -377,5 +398,23 @@ const styles = StyleSheet.create({
   },
   sendDisabled: {
     opacity: 0.4,
+  },
+  quickReplies: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  quickChip: {
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  quickChipText: {
+    fontSize: 13,
+    fontWeight: '600',
   },
 });

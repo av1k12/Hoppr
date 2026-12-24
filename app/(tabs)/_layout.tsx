@@ -25,7 +25,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Hop',
+          title: 'Deliver',
           tabBarIcon: ({ color }) => (
             <Ionicons
               name="walk-outline"

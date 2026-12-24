@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { selectNextOrderForWalker } from '@/lib/matchingSelection';
 import { Order } from '@/types/database';
 
 export async function findPendingOrderForDropoff(
@@ -20,28 +21,28 @@ export async function findPendingOrderForDropoff(
 
   if (error) throw error;
 
-  const excluded = new Set(excludeIds);
-  const next = ((data ?? []) as Order[]).find((order) => {
-    if (excluded.has(order.id)) return false;
-    if (walkerId && order.declined_by?.includes(walkerId)) return false;
-    return true;
-  });
-  return next ?? null;
+  // The RPC already returns only orders within the detour tolerance, in
+  // detour order. The client only filters out orders this walker may no
+  // longer be offered (see lib/matchingSelection.ts).
+  return selectNextOrderForWalker((data ?? []) as Order[], excludeIds, walkerId);
 }
 
 export async function acceptPendingOrder(orderId: string, walkerId: string): Promise<Order | null> {
-  const { data, error } = await supabase
-    .from('orders')
-    .update({
-      status: 'matched',
-      walker_id: walkerId,
-      matched_at: new Date().toISOString(),
-    })
-    .eq('id', orderId)
-    .eq('status', 'pending_match')
-    .select('*')
-    .maybeSingle();
+  // Claiming goes through the SECURITY DEFINER accept_order RPC: a direct
+  // REST update cannot claim a pending order (RLS requires the caller to
+  // already be a party), so the server claims it atomically for the
+  // authenticated caller and locks the row, so concurrent accepts resolve
+  // to exactly one walker. The walker is derived from the caller's JWT,
+  // never from a client-supplied id; walkerId is verified against the
+  // returned row as a sanity check.
+  const { data, error } = await supabase.rpc('accept_order', {
+    p_order_id: orderId,
+  });
 
   if (error) throw error;
-  return (data as Order | null) ?? null;
+  const order = (Array.isArray(data) ? data[0] : data) as Order | null;
+  if (order && order.walker_id !== walkerId) {
+    throw new Error('Accept assigned the order to a different walker');
+  }
+  return order ?? null;
 }

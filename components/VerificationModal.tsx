@@ -19,6 +19,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  type TextInputInstance,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -68,7 +69,7 @@ export default function VerificationModal({
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const sheetY = useRef(new Animated.Value(SHEET_SLIDE_DISTANCE)).current;
   const closingRef = useRef(false);
-  const codeInputRef = useRef<TextInput>(null);
+  const codeInputRef = useRef<TextInputInstance>(null);
   const verifyInFlightRef = useRef(false);
 
   useEffect(() => {
@@ -285,7 +286,7 @@ export default function VerificationModal({
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="email-address"
-              placeholder="you@purdue.edu"
+              placeholder="you@university.edu"
               placeholderTextColor={colors.hint}
               editable={!sending && !submitting}
               style={[

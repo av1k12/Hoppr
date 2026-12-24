@@ -1,6 +1,7 @@
 import CachedImage from '@/components/CachedImage';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme, ThemeColors } from '@/constants/Colors';
+import { recentOrderFromOrder, type RecentOrder } from '@/lib/reorder';
 import { supabase } from '@/lib/supabase';
 import { Order, OrderStatus } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
@@ -85,15 +86,19 @@ export function OrderHistoryHeaderButton({ onPress }: { onPress: () => void }) {
 export default function OrderHistoryModal({
   visible,
   onClose,
+  onReorder,
 }: {
   visible: boolean;
   onClose: () => void;
+  /** One-tap reorder for a delivered order; the Order tab prefills it. */
+  onReorder?: (recent: RecentOrder) => void;
 }) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const insets = useSafeAreaInsets();
 
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [rows, setRows] = useState<HistoryRow[]>([]);
   const [selected, setSelected] = useState<HistoryRow | null>(null);
   const [photoUri, setPhotoUri] = useState<string | null>(null);
@@ -121,6 +126,7 @@ export default function OrderHistoryModal({
 
   async function loadHistory() {
     setLoading(true);
+    setLoadError(false);
     try {
       const { data: userData } = await supabase.auth.getUser();
       if (!userData?.user) {
@@ -154,7 +160,7 @@ export default function OrderHistoryModal({
           ? supabase.from('campus_nodes').select('id, name').in('id', dropoffIds)
           : Promise.resolve({ data: [] as Array<{ id: string; name: string }> }),
         walkerIds.length
-          ? supabase.from('profiles').select('id, full_name').in('id', walkerIds)
+          ? supabase.rpc('get_profile_names', { p_ids: walkerIds })
           : Promise.resolve({
               data: [] as Array<{ id: string; full_name: string | null }>,
             }),
@@ -165,7 +171,12 @@ export default function OrderHistoryModal({
       );
       const dropoffNames = new Map((nodesResult.data ?? []).map((row) => [row.id, row.name]));
       const walkers = new Map(
-        (walkersResult.data ?? []).map((row) => [
+        (
+          (walkersResult.data ?? []) as Array<{
+            id: string;
+            full_name: string | null;
+          }>
+        ).map((row) => [
           row.id,
           {
             full_name: row.full_name ?? null,
@@ -189,6 +200,7 @@ export default function OrderHistoryModal({
       );
     } catch {
       setRows([]);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -227,11 +239,29 @@ export default function OrderHistoryModal({
               <ActivityIndicator size="large" color={colors.accent} />
               <Text style={[styles.emptyCopy, { color: colors.muted }]}>Loading receipts…</Text>
             </View>
+          ) : loadError ? (
+            <View style={styles.centered}>
+              <View style={[styles.emptyGlyph, { backgroundColor: colors.accentSoft }]}>
+                <Ionicons name="cloud-offline-outline" size={36} color={colors.accent} />
+              </View>
+              <Text style={[styles.emptyTitle, { color: colors.text }]}>Couldn’t load past orders</Text>
+              <Text style={[styles.emptyCopy, { color: colors.muted }]}>
+                Check your connection and try again.
+              </Text>
+              <TouchableOpacity
+                onPress={loadHistory}
+                activeOpacity={0.85}
+                style={[styles.retryButton, { backgroundColor: colors.buttonBg }]}
+              >
+                <Text style={[styles.retryButtonText, { color: colors.buttonText }]}>Try again</Text>
+              </TouchableOpacity>
+            </View>
           ) : selected ? (
             <ReceiptDetail
               row={selected}
               colors={colors}
               onOpenPhoto={setPhotoUri}
+              onReorder={onReorder}
             />
           ) : rows.length === 0 ? (
             <View style={styles.centered}>
@@ -340,10 +370,12 @@ function ReceiptDetail({
   row,
   colors,
   onOpenPhoto,
+  onReorder,
 }: {
   row: HistoryRow;
   colors: ThemeColors;
   onOpenPhoto: (uri: string) => void;
+  onReorder?: (recent: RecentOrder) => void;
 }) {
   const order = row.order;
   const tip = order.tip_amount ?? 0;
@@ -356,6 +388,21 @@ function ReceiptDetail({
       contentContainerStyle={styles.detailContent}
       showsVerticalScrollIndicator={false}
     >
+      {order.status === 'delivered' && onReorder ? (
+        <TouchableOpacity
+          onPress={() => {
+            const recent = recentOrderFromOrder(order);
+            if (recent) onReorder(recent);
+          }}
+          activeOpacity={0.85}
+          style={[styles.reorderButton, { backgroundColor: colors.buttonBg }]}
+        >
+          <Ionicons name="refresh-outline" size={18} color={colors.buttonText} />
+          <Text style={[styles.reorderButtonText, { color: colors.buttonText }]}>
+            Order again
+          </Text>
+        </TouchableOpacity>
+      ) : null}
       <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <View style={[styles.pill, { backgroundColor: tone.bg, alignSelf: 'flex-start' }]}>
           <Text style={[styles.pillText, { color: tone.fg }]}>{tone.label}</Text>
@@ -390,10 +437,10 @@ function ReceiptDetail({
 
       <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
         <Text style={[styles.sectionLabel, { color: colors.text }]}>Receipt</Text>
-        <ReceiptLine label="Base fee" value={formatCents(order.base_delivery_fee)} colors={colors} />
-        <ReceiptLine label="Platform fee" value={formatCents(order.platform_fee)} colors={colors} />
+        <ReceiptLine label="Delivery fee" value={formatCents(order.base_delivery_fee)} colors={colors} />
+        <ReceiptLine label="Service fee" value={formatCents(order.platform_fee)} colors={colors} />
         {order.detour_fee > 0 ? (
-          <ReceiptLine label="Detour fee" value={formatCents(order.detour_fee)} colors={colors} />
+          <ReceiptLine label="Extra distance" value={formatCents(order.detour_fee)} colors={colors} />
         ) : null}
         <ReceiptLine label="Tip" value={formatCents(tip)} colors={colors} />
         <View style={[styles.divider, { backgroundColor: colors.border }]} />
@@ -401,12 +448,12 @@ function ReceiptDetail({
       </View>
 
       <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
-        <Text style={[styles.sectionLabel, { color: colors.text }]}>Courier</Text>
+        <Text style={[styles.sectionLabel, { color: colors.text }]}>Your Hopper</Text>
         {row.walker ? (
           <Text style={[styles.detailTitle, { color: colors.text }]}>{courierName}</Text>
         ) : (
           <Text style={[styles.rowMeta, { color: colors.muted }]}>
-            No courier was assigned to this order.
+            No Hopper was assigned to this order.
           </Text>
         )}
       </View>
@@ -492,6 +539,31 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 21,
     textAlign: 'center',
+  },
+  retryButton: {
+    marginTop: 8,
+    minHeight: 48,
+    paddingHorizontal: 24,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  retryButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  reorderButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    minHeight: 52,
+    borderRadius: 16,
+    marginBottom: 14,
+  },
+  reorderButtonText: {
+    fontSize: 16,
+    fontWeight: '700',
   },
   row: {
     borderWidth: 1,

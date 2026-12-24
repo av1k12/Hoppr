@@ -5,6 +5,11 @@ import {
   randomFourDigitCode,
 } from '../_shared/campusEmail.ts';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import {
+  checkSendLimit,
+  createSupabaseRateLimitStore,
+  recordSuccessfulSend,
+} from '../_shared/rateLimit.ts';
 import { resolveUserIdByEmail } from '../_shared/resolveUserByEmail.ts';
 
 const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
@@ -37,16 +42,28 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    // Checked before the user lookup so unknown and known addresses behave
+    // identically (no account enumeration). Max 5 code emails per address
+    // per hour (see _shared/rateLimit.ts).
+    const sendLimit = await checkSendLimit(rateLimitStore, email, 'password_reset', Date.now());
+    if (!sendLimit.allowed) {
+      const minutes = Math.ceil(sendLimit.retryAfterSeconds / 60);
+      return jsonResponse(
+        { error: `Too many codes requested. Try again in about ${minutes} minute(s).` },
+        429
+      );
+    }
+
     const userId = await resolveUserIdByEmail(admin, supabaseUrl, serviceRoleKey, email);
 
     // Always succeed when the email looks valid so callers cannot enumerate accounts.
     if (!userId) {
-      console.log('send-password-reset-code: no user for email, returning success');
       return jsonResponse({ success: true });
     }
 
     const code = randomFourDigitCode();
-    console.log('GENERATED PASSWORD RESET CODE:', code);
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
@@ -98,6 +115,9 @@ Deno.serve(async (req) => {
         502
       );
     }
+
+    // Only a delivered email consumes send quota.
+    await recordSuccessfulSend(rateLimitStore, email, 'password_reset', Date.now());
 
     return jsonResponse({ success: true });
   } catch (err) {

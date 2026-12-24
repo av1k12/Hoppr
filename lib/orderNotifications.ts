@@ -143,67 +143,80 @@ export async function registerExpoPushToken(): Promise<string | null> {
   }
 }
 
-async function sendExpoPush(
-  pushToken: string,
+async function sendOrderPush(
+  orderId: string,
   title: string,
   body: string,
-  options?: { priority?: 'default' | 'high' }
+  data?: Record<string, unknown>
 ) {
-  await fetch('https://exp.host/--/api/v2/push/send', {
-    method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      to: pushToken,
-      title,
-      body,
-      sound: 'default',
-      priority: options?.priority ?? 'default',
-    }),
-  });
-}
-
-async function pushTokenForUser(userId: string) {
-  const { data, error } = await supabase
-    .from('profiles')
-    .select('push_token, notifications_enabled')
-    .eq('id', userId)
-    .maybeSingle();
-
-  if (error || data?.notifications_enabled === false) return null;
-  return data?.push_token?.trim() || null;
-}
-
-export async function notifyRequesterOfRelease(requesterId: string) {
-  const pushToken = await pushTokenForUser(requesterId);
-  if (!pushToken) return;
-
+  // Push sending lives in the send-push Edge Function: the other party's
+  // push_token is not readable from the client (profiles SELECT is
+  // self-only), so the function reads the token with the service role and
+  // posts to Expo's push API. The caller must be a party to the order and
+  // the recipient is always the other party.
   try {
-    await sendExpoPush(
-      pushToken,
-      RELEASED_ORDER_NOTIFICATION.title,
-      RELEASED_ORDER_NOTIFICATION.body
-    );
+    await supabase.functions.invoke('send-push', {
+      body: { order_id: orderId, title, body, ...(data !== undefined ? { data } : {}) },
+    });
   } catch {
-    // The order is already released. A failed push should not block the courier.
+    // The order state already changed. A failed push must not block the flow.
   }
 }
 
-export async function notifyCourierOfCancellation(courierId: string) {
-  const pushToken = await pushTokenForUser(courierId);
-  if (!pushToken) return;
+export async function notifyRequesterOfRelease(orderId: string) {
+  await sendOrderPush(
+    orderId,
+    RELEASED_ORDER_NOTIFICATION.title,
+    RELEASED_ORDER_NOTIFICATION.body
+  );
+}
 
-  try {
-    await sendExpoPush(
-      pushToken,
-      'Order Cancelled',
-      'The requester cancelled the order. If you already picked it up, enjoy the free food!'
-    );
-  } catch {
-    // The order is already cancelled. A failed push should not block the requester.
-  }
+/**
+ * Remote push to the requester when the walker advances the order
+ * (matched / picked_up / arrived). The requester's own device also shows
+ * a local notification via notifyOrderStatusChange when its poll sees
+ * the change, but that only works while the app is open — this push is
+ * the one that reaches a closed app, so the "walker arrived" signal
+ * cannot silently drop. Call it from the walker's screen right after
+ * the transition lands (app/(tabs)/index.tsx). Delivered has no remote
+ * push here: the requester sees the delivered screen on next open.
+ */
+export async function notifyRequesterOfStatus(
+  orderId: string,
+  status: 'matched' | 'picked_up' | 'arrived',
+  restaurantName?: string | null
+) {
+  const copy = copyForStatus(status, restaurantName);
+  if (!copy) return;
+  await sendOrderPush(orderId, copy.title, copy.body);
+}
+
+/** Push the other party when a report is filed (see SafetySheetModal). */
+export async function notifyOtherPartyOfReport(orderId: string, reason: string) {
+  await sendOrderPush(
+    orderId,
+    'Report filed on this order',
+    `The other party filed a report (${reason}). The order is flagged for support review.`,
+    { type: 'order_report' }
+  );
+}
+
+/** Push the walker when the requester changes the dropoff pre-pickup. */
+export async function notifyWalkerOfDropoffChange(orderId: string, dropoffName: string) {
+  await sendOrderPush(
+    orderId,
+    'Dropoff changed',
+    `The requester moved the dropoff to ${dropoffName}.`,
+    { type: 'dropoff_changed' }
+  );
+}
+
+export async function notifyCourierOfCancellation(orderId: string) {
+  await sendOrderPush(
+    orderId,
+    'Order Cancelled',
+    'The requester cancelled the order. If you already picked it up, enjoy the free food!'
+  );
 }
 
 export async function notifyChatMessage(body: string, enabled = true) {

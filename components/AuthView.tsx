@@ -1,6 +1,7 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { DEV_TEST_EMAIL, tryDevSession } from '@/lib/auth';
+import { reportError } from '@/lib/logger';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
 import * as Haptics from 'expo-haptics';
@@ -83,7 +84,9 @@ export default function AuthView() {
           ? String((codeData as { error?: unknown }).error ?? '')
           : codeError?.message ?? '';
       // Account exists; still route to verify so they can resend.
-      console.warn('send-campus-code after signup failed:', detail);
+      reportError(new Error(detail || 'send-campus-code failed after signup'), {
+        message: 'send-campus-code after signup failed',
+      });
     }
 
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -188,6 +191,12 @@ export default function AuthView() {
             Hoppr
           </Text>
         </View>
+
+        {!isSignIn ? (
+          <Text style={styles.signupNote}>
+            Hoppr is only for students — use your school (.edu) email to join.
+          </Text>
+        ) : null}
 
         <Text style={styles.label}>Email</Text>
         <TextInput
@@ -308,6 +317,13 @@ const styles = StyleSheet.create({
   },
   heroBlock: {
     marginBottom: 36,
+  },
+  signupNote: {
+    fontSize: 14,
+    lineHeight: 20,
+    color: '#6B7280',
+    marginTop: -16,
+    marginBottom: 20,
   },
   titleLead: {
     fontSize: 32,

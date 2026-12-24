@@ -45,22 +45,6 @@ function errorMessage(error: unknown, fallback: string) {
   return fallback;
 }
 
-function isPermissionError(error: { code?: string; message?: string } | null) {
-  if (!error) return false;
-  const code = error.code ?? '';
-  const message = (error.message ?? '').toLowerCase();
-  return (
-    code === '42501' ||
-    code === '401' ||
-    code === '403' ||
-    code === 'PGRST301' ||
-    message.includes('row-level security') ||
-    message.includes('permission denied') ||
-    message.includes('not authorized') ||
-    message.includes('jwt')
-  );
-}
-
 async function checkNetwork(): Promise<DiagnosticCheck> {
   try {
     const state = await NetInfo.fetch();
@@ -114,46 +98,25 @@ async function probeTableRead(table: TableName): Promise<DiagnosticCheck> {
   return pass('Read allowed');
 }
 
-async function probeTableWrite(table: TableName): Promise<DiagnosticCheck> {
-  const { data, error } = await supabase.from(table).insert({}).select('id').maybeSingle();
-
-  if (data && typeof data === 'object' && 'id' in data && data.id) {
-    await supabase.from(table).delete().eq('id', data.id);
-    return pass('Write allowed');
-  }
-
-  if (!error) {
-    return pass('Write path reachable');
-  }
-
-  if (isPermissionError(error)) {
-    return fail(error.message);
-  }
-
-  return pass('Write authorized (empty row rejected by schema)');
-}
-
+// NOTE: the database check is intentionally read-only. An earlier version
+// probed writes with an empty insert, but under RLS those inserts fail
+// (and would create junk rows), so a write probe reports a false failure.
+// Write paths are exercised by the real order/walk flows instead.
 async function checkDatabase(): Promise<DiagnosticCheck> {
   try {
     const results = await Promise.all(
       TABLES.map(async (table) => {
-        const [read, write] = await Promise.all([probeTableRead(table), probeTableWrite(table)]);
-        return { table, read, write };
+        const read = await probeTableRead(table);
+        return { table, read };
       })
     );
 
-    const parts = results.map(({ table, read, write }) => {
-      if (read.ok && write.ok) return `${table}: read/write OK`;
-      const issues = [
-        !read.ok ? `read (${read.message})` : null,
-        !write.ok ? `write (${write.message})` : null,
-      ]
-        .filter(Boolean)
-        .join(', ');
-      return `${table}: ${issues}`;
+    const parts = results.map(({ table, read }) => {
+      if (read.ok) return `${table}: read OK`;
+      return `${table}: read (${read.message})`;
     });
 
-    const ok = results.every(({ read, write }) => read.ok && write.ok);
+    const ok = results.every(({ read }) => read.ok);
     return ok ? pass(parts.join(' · ')) : fail(parts.join(' · '));
   } catch (error) {
     return fail(errorMessage(error, 'Database permission check failed.'));
@@ -162,9 +125,19 @@ async function checkDatabase(): Promise<DiagnosticCheck> {
 
 async function checkStorage(): Promise<DiagnosticCheck> {
   try {
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    const userId = userData?.user?.id;
+    if (userError || !userId) {
+      return fail('Sign in is required to probe storage uploads.');
+    }
+
     const { error: listError } = await supabase.storage.from(DROPOFF_BUCKET).list('', { limit: 1 });
 
-    const path = `_health/preflight_${Date.now()}.jpg`;
+    // The probe lives under the user's own folder: the dropoff-photos
+    // storage policy only allows uploads into your own folder (receipts,
+    // health probes) or an order you are a party to (pickup/dropoff
+    // photos), so a shared `_health/` prefix would be rejected.
+    const path = `${userId}/preflight_${Date.now()}.jpg`;
     const probe = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
     const { error: uploadError } = await supabase.storage.from(DROPOFF_BUCKET).upload(path, probe, {
       contentType: 'image/jpeg',

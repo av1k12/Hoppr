@@ -1,0 +1,443 @@
+{
+  "volume": {
+    "seeded_orders": 300,
+    "extra_created": 50,
+    "workers": 8,
+    "duration_s": 80.3,
+    "stripe_subset": 15,
+    "stripe_paid": 15,
+    "race_orders": 40,
+    "race_exactly_one": 40,
+    "accepted": 140,
+    "delivered": 140
+  },
+  "totals": {
+    "attempts": 815,
+    "ok": 775,
+    "success_rate": 0.9509,
+    "deadlocks": 0
+  },
+  "per_operation": [
+    {
+      "op": "stripe.create_payment_intent",
+      "attempts": 15,
+      "ok": 15,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.881,
+      "p95_s": 1.73,
+      "max_s": 1.73,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "stripe.confirm_card",
+      "attempts": 15,
+      "ok": 15,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 1.1,
+      "p95_s": 1.305,
+      "max_s": 1.305,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "stripe.webhook_promote_or_confirm",
+      "attempts": 15,
+      "ok": 15,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 2.36,
+      "p95_s": 2.609,
+      "max_s": 2.609,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "order.create_rest",
+      "attempts": 50,
+      "ok": 50,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.417,
+      "p95_s": 0.663,
+      "max_s": 0.74,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "rpc.find_orders_within_detour",
+      "attempts": 80,
+      "ok": 80,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 1.017,
+      "p95_s": 1.908,
+      "max_s": 2.114,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "rpc.accept_order.race",
+      "attempts": 80,
+      "ok": 40,
+      "fail": 40,
+      "success_rate": 0.5,
+      "p50_s": 0.532,
+      "p95_s": 0.914,
+      "max_s": 1.087,
+      "deadlocks": 0,
+      "errors": {
+        "HTTP 400 order is not pending_match (current: matched)": 40
+      }
+    },
+    {
+      "op": "rpc.accept_order",
+      "attempts": 100,
+      "ok": 100,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.424,
+      "p95_s": 0.708,
+      "max_s": 0.982,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "order.patch.picked_up",
+      "attempts": 140,
+      "ok": 140,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.428,
+      "p95_s": 0.722,
+      "max_s": 0.958,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "order.patch.arrived",
+      "attempts": 140,
+      "ok": 140,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.432,
+      "p95_s": 0.663,
+      "max_s": 0.918,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "fn.complete_delivery",
+      "attempts": 140,
+      "ok": 140,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.638,
+      "p95_s": 1.506,
+      "max_s": 2.175,
+      "deadlocks": 0,
+      "errors": {}
+    },
+    {
+      "op": "order.list_matched",
+      "attempts": 40,
+      "ok": 40,
+      "fail": 0,
+      "success_rate": 1.0,
+      "p50_s": 0.449,
+      "p95_s": 0.597,
+      "max_s": 0.631,
+      "deadlocks": 0,
+      "errors": {}
+    }
+  ],
+  "race_detail": [
+    {
+      "order_id": "2b892f91-a816-4139-9d96-67d49a7bd0e5",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "01c5ea4c-15b6-40f0-b143-3f5a9bef4650",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "ba81f773-ae72-409d-8774-90d3e51f4610",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "3f89e173-c19b-41fb-915a-38f9c8b23d71",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "3afda20d-d8a0-4fef-820b-0df3b04abae0",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "e6c1ccf1-2843-4a57-8dc4-477846477b56",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "725b110d-7565-4785-99f8-1fe8f6db3c26",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "b728fa80-ca2b-48de-b547-116b64910624",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "13599a77-e8e3-49b9-8d7a-73848be4f64f",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "056b8c6a-022a-40d5-896a-7039dada362e",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "259e1790-df05-4f46-8255-5cfe3dfe6a3a",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "f0e33ae7-6c27-431a-8819-55cd06bc9b27",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "79b52b40-a50f-4500-bdca-7a3de5a0a4ae",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "ef65900c-bf15-45c7-8225-ab16c645386a",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "6ad1b380-311e-4395-b344-4a275892d830",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "5719fb5d-cb6d-4e83-b90e-a2b8659f1e17",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "260da10c-646b-4842-907a-6110fd25b88f",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "ed5af274-4b34-45b2-ba7b-dc5cb24fffbd",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "5294e948-239a-40f2-a03d-bd2252e9a6f8",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "dc09310d-9f65-411b-8c93-bf4c99ff35c6",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "246fb01a-e861-45aa-b5d2-9a3ad35bad81",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "128f05c3-0022-462f-9f7d-b7d000e808b7",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "55b945e4-b9c9-4c8d-a6fe-596c853ce94b",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "1df2d74c-3ec5-466a-993b-714258f04e6f",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "5b9f5795-decb-495d-ac29-802482f8206d",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "f8a27061-084f-47f2-a1c2-71cf39b47d08",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "88f9ea76-e087-40fb-80a9-ccfd677a9ad4",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "d0b2a2ac-c976-41b2-95c9-874d8bceba69",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "366775eb-b8e1-4ca7-9605-e12df082fc55",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "6da2d8ab-8fb0-4348-b6c3-a0085ed7993b",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "df3e179b-0230-4c1e-a5c7-432f7b3372b9",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "ce54c381-8ecf-45d5-a689-71c34806d3de",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "c60bbb7c-a86c-45ea-ad3a-b7bc99ae0c3d",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "ae130dfe-49d6-4a5a-9345-c1fd7eaf3138",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "eb2b40ed-e6c4-447a-8861-e0dfd13cd650",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "bd76cf0b-102c-4598-8472-0d3f33a068b8",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "8b97e9cc-8e81-47b9-a1eb-8e0c9ef0817c",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "157ac1f2-0bae-4ded-866d-f6a2d082a9df",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "60d317d6-8944-43b0-8123-f437082dcfe5",
+      "winners": [
+        "df42ece2-b6f6-4704-ba00-3f9f6f3b65af"
+      ],
+      "exactly_one": true
+    },
+    {
+      "order_id": "0decc06a-8089-4b93-95a2-a35064ab5a03",
+      "winners": [
+        "0c9b6a05-ff92-4066-b2de-d71a32348ecd"
+      ],
+      "exactly_one": true
+    }
+  ],
+  "not_tested": [
+    "realtime fan-out at scale (no thousands of simultaneous realtime connections)",
+    "Stripe webhook throughput under a burst (Phase 0 pays 15 orders at 3-way concurrency)",
+    "walker payout transfer (needs Express onboarding in a browser)"
+  ]
+}

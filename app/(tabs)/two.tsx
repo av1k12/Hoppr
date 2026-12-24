@@ -3,10 +3,26 @@ import LocationSearchBar, { SelectedLocation } from '@/components/LocationSearch
 import MapViewContainer from '@/components/MapViewContainer';
 import OrderTrackingSheet from '@/components/OrderTrackingSheet';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
+import { StripePayButton } from '@/components/StripePayButton';
+import { isStripeConfigured } from '@/lib/stripePayments';
+import {
+  BASE_DELIVERY_FEE_CENTS,
+  DETOUR_FEE_CENTS,
+  PLATFORM_FEE_CENTS,
+  TOTAL_FEE_CENTS,
+} from '@/lib/fees';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
+import { useOrdererLocationBias } from '@/hooks/useOrdererLocationBias';
 import { useWalkerLiveLocation } from '@/hooks/useWalkerLiveLocation';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
-import { LatLngPoint } from '@/lib/geo';
+import { campusCenterForEmail } from '@/lib/campusBias';
+import { LatLngPoint, parseGeoPoint } from '@/lib/geo';
+import {
+  dedupeRecentOrders,
+  missingOrderFields,
+  recentOrderFromOrder,
+  type RecentOrder,
+} from '@/lib/reorder';
 import { resolveOrderPlaces } from '@/lib/orderPlace';
 import { alertIfOffline } from '@/lib/network';
 import {
@@ -16,10 +32,20 @@ import {
   notifyCourierOfCancellation,
   notifyOrderStatusChange,
   notifyUnattendedDoorDrop,
+  notifyWalkerOfDropoffChange,
   registerExpoPushToken,
 } from '@/lib/orderNotifications';
+import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
+import { canEditDropoff, validateDropoffEdit } from '@/lib/orderFeedback';
+import { generateIdempotencyKey, isIdempotencyConflictError } from '@/lib/orderIdempotency';
+import { formatLockedUntil } from '@/lib/pinReset';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
+import {
+  buildWalkerRatingInsert,
+  isDuplicateRatingError,
+  shouldShowRatingPrompt,
+} from '@/lib/walkerRatings';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useAppStore } from '@/stores/app';
 import { Order, OrderMessage, OrderStatus } from '@/types/database';
@@ -54,10 +80,6 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const BASE_DELIVERY_FEE_CENTS = 249;
-const PLATFORM_FEE_CENTS = 99;
-const DETOUR_FEE_CENTS = 0;
-const TOTAL_FEE_CENTS = BASE_DELIVERY_FEE_CENTS + PLATFORM_FEE_CENTS + DETOUR_FEE_CENTS;
 const RECEIPT_PHOTO_BUCKETS = ['receipts', 'deliveries', 'dropoff-photos'] as const;
 
 configureOrderNotifications();
@@ -110,14 +132,12 @@ function generatePickupCode() {
   return String(Math.floor(Math.random() * 10000)).padStart(4, '0');
 }
 
-type PaymentMethod = 'apple_pay' | 'test_card';
-
 function statusMeta(status: OrderStatus) {
   switch (status) {
     case 'pending_match':
       return { label: 'Finding a Hopper', tone: 'warning' as const };
     case 'matched':
-      return { label: 'Courier matched', tone: 'info' as const };
+      return { label: 'Hopper matched', tone: 'info' as const };
     case 'picked_up':
       return { label: 'En route', tone: 'info' as const };
     case 'arrived':
@@ -261,7 +281,6 @@ export default function RequesterScreen() {
   const [receiptPhotoUrl, setReceiptPhotoUrl] = useState<string | null>(null);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [isPickerLoading, setIsPickerLoading] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('apple_pay');
   const [activeOrder, setActiveOrder] = useState<ActiveOrderView | null>(null);
   const [chatVisible, setChatVisible] = useState(false);
   const [chatUnread, setChatUnread] = useState(false);
@@ -271,13 +290,35 @@ export default function RequesterScreen() {
   const [customTipText, setCustomTipText] = useState('');
   const [reviewNote, setReviewNote] = useState('');
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
+  // True once this delivered order already has a walker rating from the
+  // requester. The prompt must not show twice for the same order.
+  const [hasRated, setHasRated] = useState(false);
   const walkerPoint = useWalkerLiveLocation(activeOrder?.order.walker_id);
+  // Biases both Places searches toward the orderer's live location; null
+  // until it resolves (or when permission is denied), in which case the
+  // search bars fall back to the Purdue default. Searching never waits on it.
+  const ordererBiasCenter = useOrdererLocationBias();
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
   const [safetyVisible, setSafetyVisible] = useState(false);
   const [courierArrived, setCourierArrived] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  /** "PIN locked until 9:41 PM" — from pin-lockout-status, while arrived. */
+  const [pinLockoutMessage, setPinLockoutMessage] = useState<string | null>(null);
+  const [resettingPin, setResettingPin] = useState(false);
+  const [editingDropoff, setEditingDropoff] = useState(false);
+  const [editedDropoff, setEditedDropoff] = useState<SelectedLocation | null>(null);
+  const [savingDropoff, setSavingDropoff] = useState(false);
+  /** One idempotency key per place-order tap; reused on retry, cleared on payment. */
+  const placeOrderKeyRef = useRef<string | null>(null);
+  const creatingOrderRef = useRef(false);
+  /** Backstop for the pg_cron schedule: sweep at most once a minute. */
+  const lastSweepRef = useRef(0);
+  const lastLockoutCheckRef = useRef(0);
   const [refreshing, setRefreshing] = useState(false);
+  const [campusEmail, setCampusEmail] = useState<string | null>(null);
+  const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
+  const [defaultDormApplied, setDefaultDormApplied] = useState(false);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
   const acknowledgedDropoffIds = useRef<Set<string>>(new Set());
 
@@ -292,6 +333,38 @@ export default function RequesterScreen() {
   useEffect(() => {
     setChatUnread(false);
   }, [activeOrder?.order.id]);
+
+  // A delivered order keeps showing the feedback screen until the
+  // requester submits or skips, so check whether this order already has
+  // a walker rating (e.g. rated, then the screen re-rendered). The RLS
+  // policy + UNIQUE(order_id) are the real guards; this just keeps the
+  // prompt from showing twice.
+  useEffect(() => {
+    const order = activeOrder?.order;
+    if (!order || !userId) return;
+    if (
+      !shouldShowRatingPrompt({
+        orderStatus: order.status,
+        hasRated: false,
+        isRequester: order.requester_id === userId,
+      }) ||
+      isUnattendedDoorDrop(order)
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      const { data } = await supabase
+        .from('walker_ratings')
+        .select('id')
+        .eq('order_id', order.id)
+        .maybeSingle();
+      if (!cancelled && data) setHasRated(true);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [activeOrder?.order.id, activeOrder?.order.status, userId]);
 
   useEffect(() => {
     bootstrap();
@@ -360,8 +433,34 @@ export default function RequesterScreen() {
     setCancelling(false);
     setRestaurantPlace(null);
     setDropoffPlace(null);
+    setCampusEmail(null);
+    setRecentOrders([]);
+    setDefaultDormApplied(false);
     resetFeedbackForm();
   }, [userId]);
+
+  /**
+   * One-tap reorder: fills the form from a past order (or the saved
+   * default dorm). The receipt screenshot is per-order, so it is still
+   * collected fresh — the "still needed" line under the order button says
+   * so instead of leaving the student guessing.
+   */
+  const applyRecentOrder = useCallback((recent: RecentOrder) => {
+    setRestaurantPlace({
+      name: recent.restaurantName,
+      lat: recent.restaurantLat,
+      lng: recent.restaurantLng,
+      placeId: recent.restaurantPlaceId ?? '',
+    });
+    setDropoffPlace({
+      name: recent.dropoffName,
+      lat: recent.dropoffLat,
+      lng: recent.dropoffLng,
+      placeId: recent.dropoffPlaceId ?? '',
+    });
+    if (recent.pickupName) setPickupName(recent.pickupName);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, []);
 
   const applyIncomingOrder = useCallback(async (next: Order) => {
     if (!next?.id) return;
@@ -524,7 +623,14 @@ export default function RequesterScreen() {
   useFocusEffect(
     useCallback(() => {
       void fetchActiveOrder({ silent: true });
-    }, [fetchActiveOrder])
+      // An "Order again" tap in Past orders lands here with the details
+      // prefilled; consume it once so a later visit starts fresh.
+      const reorder = useAppStore.getState().pendingReorder;
+      if (reorder) {
+        useAppStore.getState().setPendingReorder(null);
+        applyRecentOrder(reorder);
+      }
+    }, [fetchActiveOrder, applyRecentOrder])
   );
 
   const handleOrderRealtime = useCallback(
@@ -603,10 +709,119 @@ export default function RequesterScreen() {
 
     const timer = setInterval(() => {
       void fetchActiveOrder({ silent: true });
+      const now = Date.now();
+      // Backstop for the pg_cron schedule: any open requester app sweeps
+      // stale orders at most once a minute. Every sweep action is
+      // time-gated and idempotent, so a repeated call is a no-op.
+      if (now - lastSweepRef.current > 60000) {
+        lastSweepRef.current = now;
+        void supabase.functions.invoke('sweep-stale-orders', { body: {} });
+      }
+      // PIN lockout visibility while arrived: surface "locked until
+      // HH:MM" so the requester can reset the PIN (below).
+      if (status === 'arrived' && now - lastLockoutCheckRef.current > 15000) {
+        lastLockoutCheckRef.current = now;
+        void refreshPinLockout();
+      }
     }, 4000);
 
     return () => clearInterval(timer);
   }, [activeOrder?.order.id, activeOrder?.order.status, fetchActiveOrder]);
+
+  const refreshPinLockout = useCallback(async () => {
+    const orderId = activeOrderRef.current?.order.id;
+    if (!orderId || activeOrderRef.current?.order.status !== 'arrived') {
+      setPinLockoutMessage(null);
+      return;
+    }
+    const { data } = await supabase.functions.invoke('pin-lockout-status', {
+      body: { order_id: orderId },
+    });
+    if (!data) return;
+    const locked = (data as { locked?: boolean }).locked === true;
+    const until = (data as { locked_until?: string | null }).locked_until ?? null;
+    if (!locked || !until) {
+      setPinLockoutMessage(null);
+      return;
+    }
+    setPinLockoutMessage(`PIN locked until ${formatLockedUntil(Date.parse(until))}`);
+  }, []);
+
+  async function handleResetPin() {
+    if (!activeOrder || resettingPin) return;
+    setResettingPin(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('reset-pickup-code', {
+        body: { order_id: activeOrder.order.id },
+      });
+      if (error) {
+        const serverMessage = await edgeFunctionErrorMessage(error);
+        throw new Error(serverMessage ?? 'Could not reset the PIN.');
+      }
+      const newCode = String((data as { pickup_code?: string }).pickup_code ?? '');
+      if (!/^\d{4}$/.test(newCode)) throw new Error('Could not reset the PIN.');
+      setActiveOrder((current) =>
+        current ? { ...current, order: { ...current.order, pickup_code: newCode } } : current
+      );
+      setPinLockoutMessage(null);
+      Alert.alert('PIN reset', `Your new handoff PIN is ${newCode}. Share it with your Hopper.`);
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Could not reset the PIN.');
+    } finally {
+      setResettingPin(false);
+    }
+  }
+
+  function handleEditDropoff() {
+    if (!activeOrder) return;
+    const decision = canEditDropoff(activeOrder.order.status);
+    if (!decision.ok) {
+      Alert.alert('Cannot change dropoff', decision.error);
+      return;
+    }
+    setEditedDropoff(null);
+    setEditingDropoff(true);
+  }
+
+  async function handleSaveDropoff() {
+    if (!activeOrder || !editedDropoff || savingDropoff) return;
+    const validation = validateDropoffEdit({
+      name: editedDropoff.name,
+      lat: editedDropoff.lat,
+      lng: editedDropoff.lng,
+    });
+    if (!validation.ok) {
+      Alert.alert('Dropoff', validation.error);
+      return;
+    }
+    setSavingDropoff(true);
+    try {
+      const { data, error } = await supabase
+        .from('orders')
+        .update({
+          dropoff_name: editedDropoff.name,
+          dropoff_place_id: editedDropoff.placeId || null,
+          dropoff_lat: editedDropoff.lat,
+          dropoff_lng: editedDropoff.lng,
+        })
+        .eq('id', activeOrder.order.id)
+        .in('status', ['pending_match', 'matched'])
+        .select('*')
+        .single();
+      if (error) throw error;
+      if (!data) {
+        throw new Error('The dropoff could not be changed. The order may have been picked up already.');
+      }
+      void notifyWalkerOfDropoffChange(activeOrder.order.id, editedDropoff.name);
+      setActiveOrder(await hydrateActiveOrder(data as Order));
+      setEditingDropoff(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Could not change the dropoff.');
+    } finally {
+      setSavingDropoff(false);
+    }
+  }
 
   useEffect(() => {
     const orderId = activeOrder?.order?.id;
@@ -618,7 +833,8 @@ export default function RequesterScreen() {
     }
 
     if (!orderId || status !== 'picked_up') {
-      if (status !== 'picked_up' && status !== 'arrived') {
+      // 'arrived' already returned above, so it cannot reach this branch.
+      if (status !== 'picked_up') {
         setCourierArrived(false);
       }
       return;
@@ -669,9 +885,64 @@ export default function RequesterScreen() {
     };
   }, [activeOrder?.order?.id, activeOrder?.order?.status, realtimeEpoch]);
 
+  async function loadOrderShortcuts() {
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData?.user) return;
+
+    const { data: profileData } = await supabase
+      .from('profiles')
+      .select('campus_email, email, default_dorm_id')
+      .eq('id', userData.user.id)
+      .maybeSingle();
+    const profileRow = profileData as {
+      campus_email?: string | null;
+      email?: string | null;
+      default_dorm_id?: string | null;
+    } | null;
+    setCampusEmail(profileRow?.campus_email ?? profileRow?.email ?? null);
+
+    // Prefill the dropoff from the student's saved default dorm, once.
+    if (profileRow?.default_dorm_id && !defaultDormApplied) {
+      const { data: nodeData } = await supabase
+        .from('campus_nodes')
+        .select('id, name, location')
+        .eq('id', profileRow.default_dorm_id)
+        .maybeSingle();
+      const node = nodeData as { name?: string; location?: unknown } | null;
+      const point = parseGeoPoint(node?.location);
+      if (node?.name && point) {
+        setDropoffPlace({
+          name: node.name,
+          lat: point.latitude,
+          lng: point.longitude,
+          placeId: '',
+        });
+        setDefaultDormApplied(true);
+      }
+    }
+
+    const { data: historyData } = await supabase
+      .from('orders')
+      .select(
+        'restaurant_name, restaurant_place_id, restaurant_lat, restaurant_lng, dropoff_name, dropoff_place_id, dropoff_lat, dropoff_lng, pickup_name'
+      )
+      .eq('requester_id', userData.user.id)
+      .eq('status', 'delivered')
+      .order('created_at', { ascending: false })
+      .limit(6);
+    setRecentOrders(
+      dedupeRecentOrders(
+        ((historyData ?? []) as Order[])
+          .map(recentOrderFromOrder)
+          .filter((recent): recent is RecentOrder => recent !== null)
+      ).slice(0, 3)
+    );
+  }
+
   async function bootstrap() {
     try {
       await fetchActiveOrder();
+      await loadOrderShortcuts();
     } finally {
       setLoading(false);
     }
@@ -805,11 +1076,24 @@ export default function RequesterScreen() {
     setCheckoutVisible(true);
   }
 
-  async function handleMockPay() {
-    if (alertIfOffline(isConnected)) return;
+  /**
+   * Creates the order in `awaiting_payment` — it is NOT matchable yet.
+   * The PaymentSheet (StripePayButton) charges it next; only after the
+   * sheet reports success does handlePaymentSucceeded confirm the payment
+   * server-side (confirm-order-payment), which flips it to `pending_match`.
+   * The charge amount is derived server-side from the fee columns below,
+   * never from anything the app sends.
+   *
+   * Double-tap safety: one idempotency key per place-order tap, reused
+   * on retry. A second insert with the same key conflicts on the unique
+   * index (23505) and the existing order is re-read instead of creating
+   * a second order (and a second charge).
+   */
+  async function createAwaitingPaymentOrder(): Promise<Order | null> {
+    if (alertIfOffline(isConnected)) return null;
     if (!restaurantPlace || !dropoffPlace) {
       Alert.alert('Selection Required', 'Search for a restaurant and a dropoff location.');
-      return;
+      return null;
     }
 
     const nameOnBag = pickupName.trim();
@@ -818,7 +1102,7 @@ export default function RequesterScreen() {
         'Pickup name required',
         'Enter the name on the restaurant order so your Hopper can claim the bag.'
       );
-      return;
+      return null;
     }
 
     if (!receiptPhotoUrl) {
@@ -826,35 +1110,38 @@ export default function RequesterScreen() {
         'Order screenshot required',
         'Upload a screenshot of your restaurant order confirmation before paying.'
       );
-      return;
+      return null;
     }
 
-    setSubmitting(true);
-    try {
-      await new Promise((resolve) => setTimeout(resolve, 1000));
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData?.user) {
+      Alert.alert('Authentication', 'Sign in is required before placing an order.');
+      return null;
+    }
 
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData?.user) {
-        Alert.alert('Authentication', 'Sign in is required before placing an order.');
-        return;
-      }
+    if (creatingOrderRef.current) return null;
+    creatingOrderRef.current = true;
+    try {
+      const idempotencyKey = placeOrderKeyRef.current ?? generateIdempotencyKey();
+      placeOrderKeyRef.current = idempotencyKey;
 
       const pickupCode = generatePickupCode();
       const { data: order, error: insertError } = await supabase
         .from('orders')
         .insert({
           requester_id: userData.user.id,
+          idempotency_key: idempotencyKey,
           restaurant_name: restaurantPlace.name,
-          restaurant_place_id: restaurantPlace.placeId,
+          restaurant_place_id: restaurantPlace.placeId || null,
           restaurant_lat: restaurantPlace.lat,
           restaurant_lng: restaurantPlace.lng,
           dropoff_name: dropoffPlace.name,
-          dropoff_place_id: dropoffPlace.placeId,
+          dropoff_place_id: dropoffPlace.placeId || null,
           dropoff_lat: dropoffPlace.lat,
           dropoff_lng: dropoffPlace.lng,
           pickup_code: pickupCode,
           pickup_name: nameOnBag,
-          status: 'pending_match',
+          status: 'awaiting_payment',
           base_delivery_fee: BASE_DELIVERY_FEE_CENTS,
           detour_fee: DETOUR_FEE_CENTS,
           platform_fee: PLATFORM_FEE_CENTS,
@@ -864,23 +1151,95 @@ export default function RequesterScreen() {
         .select('*')
         .single();
 
-      if (insertError) throw insertError;
-
-      const created = order as Order;
-      setCheckoutVisible(false);
-      setRestaurantPlace(null);
-      setDropoffPlace(null);
-      setPickupName('');
-      setDropoffInstructions('');
-      clearReceiptPhoto();
-      playSuccessSound();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setActiveOrder(await hydrateActiveOrder(created));
-    } catch (err: any) {
-      Alert.alert('Error', err.message || 'Payment could not be completed.');
+      if (insertError) {
+        if (isIdempotencyConflictError(insertError)) {
+          // A previous tap already created this order — re-read it
+          // instead of creating a second order and a second charge.
+          const { data: existing } = await supabase
+            .from('orders')
+            .select('*')
+            .eq('requester_id', userData.user.id)
+            .eq('idempotency_key', idempotencyKey)
+            .maybeSingle();
+          if (existing) return existing as Order;
+        }
+        Alert.alert('Error', insertError.message || 'Could not place the order.');
+        return null;
+      }
+      placeOrderKeyRef.current = null;
+      return order as Order;
     } finally {
-      setSubmitting(false);
+      creatingOrderRef.current = false;
     }
+  }
+
+  /** PaymentSheet succeeded: confirm the payment server-side. */
+  async function handlePaymentSucceeded(order: Order) {
+    // confirm-order-payment verifies the PaymentIntent with Stripe and
+    // flips the order to pending_match. The client must not flip it
+    // directly: the status trigger rejects awaiting_payment -> pending_match
+    // for an unpaid order, so a crafted client cannot get a free delivery.
+    // The stripe-webhook promotes the order too, so if confirmation fails
+    // or is slow, poll briefly for the webhook to land before giving up.
+    let confirmed: Order | null = null;
+    const { error: confirmError } = await supabase.functions.invoke(
+      'confirm-order-payment',
+      { body: { order_id: order.id } }
+    );
+    if (!confirmError) {
+      const { data } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('id', order.id)
+        .maybeSingle();
+      confirmed = (data as Order | null) ?? null;
+    }
+    if (!confirmed || confirmed.status !== 'pending_match') {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const { data } = await supabase
+          .from('orders')
+          .select('*')
+          .eq('id', order.id)
+          .maybeSingle();
+        const latest = (data as Order | null) ?? null;
+        if (latest?.status === 'pending_match') {
+          confirmed = latest;
+          break;
+        }
+      }
+    }
+
+    if (!confirmed || confirmed.status !== 'pending_match') {
+      Alert.alert(
+        'Payment received',
+        'Your payment went through but the order could not be confirmed. Pull to refresh — if it does not appear, contact support.'
+      );
+      setCheckoutVisible(false);
+      return;
+    }
+
+    placeOrderKeyRef.current = null;
+    setCheckoutVisible(false);
+    setRestaurantPlace(null);
+    setDropoffPlace(null);
+    setPickupName('');
+    setDropoffInstructions('');
+    clearReceiptPhoto();
+    playSuccessSound();
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    setActiveOrder(await hydrateActiveOrder(confirmed));
+  }
+
+  /** Sheet cancelled or payment failed: drop the unpaid order so it never matches. */
+  async function handlePaymentUnpaid(order: Order) {
+    // A fresh tap places a fresh order with a fresh key.
+    placeOrderKeyRef.current = null;
+    await supabase
+      .from('orders')
+      .update({ status: 'cancelled' })
+      .eq('id', order.id)
+      .eq('status', 'awaiting_payment');
   }
 
   function resetFeedbackForm() {
@@ -889,6 +1248,7 @@ export default function RequesterScreen() {
     setCustomTipText('');
     setReviewNote('');
     setSubmittingFeedback(false);
+    setHasRated(false);
   }
 
   function tipAmountCents() {
@@ -928,6 +1288,34 @@ export default function RequesterScreen() {
 
     setSubmittingFeedback(true);
     try {
+      // The walker rating is the record that feeds the Hopper's average
+      // on their profile. It goes in first: the RLS policy only lets the
+      // order's own requester insert for a delivered order, and the
+      // UNIQUE(order_id) constraint rejects a second rating for the same
+      // order. A duplicate here means the prompt already did its job.
+      const ratingInsert = buildWalkerRatingInsert({
+        orderId: activeOrder.order.id,
+        requesterId: userId ?? activeOrder.order.requester_id,
+        walkerId: activeOrder.order.walker_id,
+        stars: rating,
+        comment: reviewNote,
+      });
+      if (!ratingInsert) {
+        throw new Error('This delivery cannot be rated.');
+      }
+      const { error: ratingError } = await supabase
+        .from('walker_ratings')
+        .insert(ratingInsert);
+      if (ratingError) {
+        if (isDuplicateRatingError(ratingError)) {
+          setHasRated(true);
+          Alert.alert('Already rated', 'You already rated this Hopper.');
+          setSubmittingFeedback(false);
+          return;
+        }
+        throw ratingError;
+      }
+
       const { error } = await supabase
         .from('orders')
         .update({
@@ -951,13 +1339,18 @@ export default function RequesterScreen() {
   function handleCancelRequest() {
     if (!activeOrder || cancelling) return;
 
+    const walkerOffline = Boolean(activeOrder.order.walker_offline_at);
     const inTransit =
       activeOrder.order.status === 'picked_up' || activeOrder.order.status === 'arrived';
-    const copy = inTransit
-      ? 'Your Hopper already picked up the food. If you cancel now, you will not get a refund.'
-      : 'This cancels the delivery. You can place a new order anytime.';
+    const copy = walkerOffline
+      ? 'Your Hopper’s location hasn’t updated in a while. If you cancel now, you’ll get a refund.'
+      : inTransit
+        ? 'Your Hopper already picked up the food. If you cancel now, you will not get a refund.'
+        : 'This cancels the delivery and refunds your payment. You can place a new order anytime.';
 
-    Alert.alert(inTransit ? 'Cancel without a refund?' : 'Cancel this order?', copy, [
+    Alert.alert(
+      walkerOffline ? 'Cancel with a refund?' : inTransit ? 'Cancel without a refund?' : 'Cancel this order?',
+      copy, [
       { text: 'Keep order', style: 'cancel' },
       {
         text: 'Cancel order',
@@ -970,12 +1363,16 @@ export default function RequesterScreen() {
   async function confirmCancelRequest() {
     if (!activeOrder) return;
 
+    const orderId = activeOrder.order.id;
+    const previousStatus = activeOrder.order.status;
+    const hadPaymentIntent = Boolean(activeOrder.order.stripe_payment_intent_id);
+
     setCancelling(true);
     try {
       const { data, error } = await supabase
         .from('orders')
         .update({ status: 'cancelled' })
-        .eq('id', activeOrder.order.id)
+        .eq('id', orderId)
         .in('status', ['pending_match', 'matched', 'picked_up', 'arrived'])
         .select('id')
         .maybeSingle();
@@ -987,7 +1384,29 @@ export default function RequesterScreen() {
 
       const courierId = activeOrder.order.walker_id;
       if (courierId) {
-        void notifyCourierOfCancellation(courierId);
+        void notifyCourierOfCancellation(orderId);
+      }
+
+      // Refundable before pickup: return the payment via the refund-order
+      // Edge Function. A failed refund must not un-cancel the order.
+      // Stalled-walker exception: when the sweeper flagged the walker
+      // offline, a picked_up / arrived cancel refunds too.
+      const walkerOffline = Boolean(activeOrder.order.walker_offline_at);
+      const refundable =
+        previousStatus === 'pending_match' ||
+        previousStatus === 'matched' ||
+        (walkerOffline &&
+          (previousStatus === 'picked_up' || previousStatus === 'arrived'));
+      if (refundable && hadPaymentIntent) {
+        const { error: refundError } = await supabase.functions.invoke('refund-order', {
+          body: { order_id: orderId },
+        });
+        if (refundError) {
+          Alert.alert(
+            'Order cancelled',
+            'The order is cancelled, but the refund could not be processed automatically. Contact support for help.'
+          );
+        }
       }
 
       setChatVisible(false);
@@ -1001,15 +1420,18 @@ export default function RequesterScreen() {
     }
   }
 
-  const canSubmit =
-    Boolean(restaurantPlace) &&
-    Boolean(dropoffPlace) &&
-    pickupName.trim().length > 0 &&
-    Boolean(receiptPhotoUrl) &&
-    !uploadingReceipt &&
-    !submitting &&
-    !loading &&
-    isConnected;
+  // Places search follows the device location when known; with location
+  // denied it falls back to the student's own campus (UC for uc.edu) so a
+  // UC student without location still sees UC places, not Purdue's.
+  const effectiveBiasCenter = ordererBiasCenter ?? campusCenterForEmail(campusEmail);
+  // What the form still needs, in plain words, shown under the order
+  // button so a student never taps a dead button wondering why.
+  const missingFields = missingOrderFields({
+    hasRestaurant: Boolean(restaurantPlace),
+    hasDropoff: Boolean(dropoffPlace),
+    hasPickupName: pickupName.trim().length > 0,
+    hasReceipt: Boolean(receiptPhotoUrl),
+  });
   const contentStyle = [
     styles.content,
     { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
@@ -1049,6 +1471,40 @@ export default function RequesterScreen() {
 
   if (activeOrder && activeOrder.order.status === 'delivered' && !isUnattendedDoorDrop(activeOrder.order)) {
     const selectedTipCents = tipAmountCents();
+
+    // Rated already: the prompt must not show twice for the same order.
+    // The tip and note went in with the rating, so there is nothing left
+    // to collect — just thank them and close the screen.
+    if (hasRated) {
+      return (
+        <SafeAreaView style={styles.safeScreen} edges={['top']}>
+          <View style={styles.pageHeader}>
+            <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+              Delivered!
+            </Text>
+            <ProfileHeaderButton />
+          </View>
+          <ScrollView
+            style={[styles.screen, { backgroundColor: colors.background }]}
+            contentContainerStyle={contentStyle}
+            showsVerticalScrollIndicator={false}
+            alwaysBounceVertical
+            refreshControl={refreshControl}
+          >
+            <Text style={[styles.subtitle, { color: colors.muted }]}>
+              Thanks for rating your Hopper. Your rating is on their profile now.
+            </Text>
+            <TouchableOpacity
+              onPress={handleSkipFeedback}
+              activeOpacity={0.85}
+              style={[styles.button, { backgroundColor: colors.buttonBg }]}
+            >
+              <Text style={[styles.buttonText, { color: colors.buttonText }]}>Done</Text>
+            </TouchableOpacity>
+          </ScrollView>
+        </SafeAreaView>
+      );
+    }
 
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
@@ -1097,7 +1553,7 @@ export default function RequesterScreen() {
         </View>
 
         <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>How was the drop?</Text>
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Rate your Hopper</Text>
           <View style={styles.starRow}>
             {[1, 2, 3, 4, 5].map((value) => {
               const selected = value <= rating;
@@ -1196,7 +1652,7 @@ export default function RequesterScreen() {
             <ActivityIndicator color={colors.buttonText} />
           ) : (
             <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-              Submit Feedback & Complete
+              Submit & finish
             </Text>
           )}
         </TouchableOpacity>
@@ -1255,6 +1711,16 @@ export default function RequesterScreen() {
             }
             statusCopy={statusCopy}
             pickupCode={showPickupCode ? activeOrder.order.pickup_code : null}
+            pinLockoutMessage={pinLockoutMessage}
+            onResetPin={handleResetPin}
+            resettingPin={resettingPin}
+            walkerOffline={Boolean(activeOrder.order.walker_offline_at)}
+            supportFlagged={Boolean(activeOrder.order.flagged_for_support)}
+            dropoffEditable={
+              activeOrder.order.status === 'pending_match' ||
+              activeOrder.order.status === 'matched'
+            }
+            onEditDropoff={handleEditDropoff}
             unattendedDropoff={unattendedDropoff}
             dropoffPhotoUrl={activeOrder.order.dropoff_photo_url}
             isPendingMatch={activeOrder.order.status === 'pending_match'}
@@ -1281,6 +1747,51 @@ export default function RequesterScreen() {
           orderId={activeOrder.order.id}
           onClose={() => setSafetyVisible(false)}
         />
+        <Modal
+          visible={editingDropoff}
+          animationType="slide"
+          presentationStyle="pageSheet"
+          onRequestClose={() => setEditingDropoff(false)}
+        >
+          <SafeAreaView style={[styles.safeScreen, { backgroundColor: colors.background }]}>
+            <View style={{ padding: 20, gap: 12 }}>
+              <Text style={[styles.title, { color: colors.text }]}>Change dropoff</Text>
+              <Text style={{ color: colors.muted }}>
+                You can move the dropoff until your Hopper picks the food up. Your Hopper will be notified.
+              </Text>
+              <LocationSearchBar
+                placeholder="Search dorms or apartments"
+                onLocationSelect={setEditedDropoff}
+                biasCenter={effectiveBiasCenter}
+                selectedLabel={editedDropoff?.name ?? activeOrder.dropoffName}
+              />
+              <TouchableOpacity
+                onPress={handleSaveDropoff}
+                disabled={!editedDropoff || savingDropoff}
+                activeOpacity={0.85}
+                style={{
+                  paddingVertical: 16,
+                  borderRadius: 16,
+                  alignItems: 'center',
+                  backgroundColor: colors.buttonBg,
+                  opacity: !editedDropoff || savingDropoff ? 0.42 : 1,
+                }}
+              >
+                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.buttonText }}>
+                  {savingDropoff ? 'Saving…' : 'Save dropoff'}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => setEditingDropoff(false)}
+                disabled={savingDropoff}
+                activeOpacity={0.8}
+                style={{ paddingVertical: 12, alignItems: 'center' }}
+              >
+                <Text style={{ color: colors.muted }}>Cancel</Text>
+              </TouchableOpacity>
+            </View>
+          </SafeAreaView>
+        </Modal>
       </>
     );
   }
@@ -1302,17 +1813,56 @@ export default function RequesterScreen() {
         </Text>
         <ProfileHeaderButton />
       </View>
+      {recentOrders.length > 0 ? (
+        <>
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Order again</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.recentRow}
+          >
+            {recentOrders.map((recent) => (
+              <TouchableOpacity
+                key={`${recent.restaurantName}|${recent.dropoffName}`}
+                onPress={() => applyRecentOrder(recent)}
+                activeOpacity={0.85}
+                style={[
+                  styles.recentChip,
+                  { borderColor: colors.border, backgroundColor: colors.inputBg },
+                ]}
+              >
+                <Text style={[styles.recentChipTitle, { color: colors.text }]} numberOfLines={1}>
+                  {recent.restaurantName}
+                </Text>
+                <Text style={[styles.recentChipMeta, { color: colors.muted }]} numberOfLines={1}>
+                  to {recent.dropoffName}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </>
+      ) : null}
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
       <View style={styles.placeSearch}>
-        <LocationSearchBar placeholder="Search restaurants" onLocationSelect={setRestaurantPlace} />
+        <LocationSearchBar
+          placeholder="Search restaurants"
+          onLocationSelect={setRestaurantPlace}
+          biasCenter={effectiveBiasCenter}
+          selectedLabel={restaurantPlace?.name ?? null}
+        />
       </View>
 
       <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff destination</Text>
       <View style={styles.placeSearchDropoff}>
-        <LocationSearchBar placeholder="Search dorms" onLocationSelect={setDropoffPlace} />
+        <LocationSearchBar
+          placeholder="Search dorms or apartments"
+          onLocationSelect={setDropoffPlace}
+          biasCenter={effectiveBiasCenter}
+          selectedLabel={dropoffPlace?.name ?? null}
+        />
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Pickup name</Text>
+      <Text style={[styles.sectionLabel, { color: colors.text }]}>Name on your restaurant order</Text>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
           value={pickupName}
@@ -1350,7 +1900,7 @@ export default function RequesterScreen() {
         />
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Screenshot</Text>
+      <Text style={[styles.sectionLabel, { color: colors.text }]}>Order screenshot</Text>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <Text style={[styles.hint, { color: colors.hint, marginBottom: 12 }]}>
           Required. Show your restaurant confirmation so the Hopper can claim the right bag.
@@ -1403,7 +1953,7 @@ export default function RequesterScreen() {
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <Text style={[styles.sectionLabel, { color: colors.text }]}>Price preview</Text>
         <View style={styles.priceRow}>
-          <Text style={[styles.priceLabel, { color: colors.muted }]}>Base fee</Text>
+          <Text style={[styles.priceLabel, { color: colors.muted }]}>Delivery fee</Text>
           <Text style={[styles.priceValue, { color: colors.text }]}>
             {formatCents(BASE_DELIVERY_FEE_CENTS)}
           </Text>
@@ -1423,16 +1973,25 @@ export default function RequesterScreen() {
             </Text>
           </View>
         </View>
+        <Text style={[styles.hint, { color: colors.hint }]}>
+          Delivery only — you pay the restaurant separately for the food.
+        </Text>
       </View>
+
+      {missingFields.length > 0 ? (
+        <Text style={[styles.missingHint, { color: colors.muted }]}>
+          Still needed: {missingFields.join(', ')}.
+        </Text>
+      ) : null}
 
       <TouchableOpacity
         onPress={openCheckout}
-        disabled={!canSubmit && isConnected}
+        disabled={submitting || uploadingReceipt || loading || !isConnected}
         activeOpacity={0.85}
         style={[
           styles.button,
           { backgroundColor: colors.buttonBg },
-          !canSubmit && styles.buttonDisabled,
+          (submitting || uploadingReceipt || loading || !isConnected) && styles.buttonDisabled,
         ]}
       >
         <Text style={[styles.buttonText, { color: colors.buttonText }]}>Place delivery order</Text>
@@ -1473,7 +2032,7 @@ export default function RequesterScreen() {
 
             <View style={[styles.sheetCard, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
               <View style={styles.priceRow}>
-                <Text style={[styles.priceLabel, { color: colors.muted }]}>Base fee</Text>
+                <Text style={[styles.priceLabel, { color: colors.muted }]}>Delivery fee</Text>
                 <Text style={[styles.priceValue, { color: colors.text }]}>
                   {formatCents(BASE_DELIVERY_FEE_CENTS)}
                 </Text>
@@ -1491,141 +2050,45 @@ export default function RequesterScreen() {
                   {formatCents(TOTAL_FEE_CENTS)}
                 </Text>
               </View>
+              <Text style={[styles.hint, { color: colors.hint }]}>
+                Delivery only — you pay the restaurant separately for the food.
+              </Text>
             </View>
 
             <Text style={[styles.methodLabel, { color: colors.muted }]}>Payment method</Text>
-            <TouchableOpacity
-              onPress={() => setPaymentMethod('apple_pay')}
-              activeOpacity={0.85}
-              style={[
-                styles.methodRow,
-                paymentMethod === 'apple_pay'
-                  ? styles.methodRowSelected
-                  : { backgroundColor: '#FFFFFF', borderColor: colors.border },
-              ]}
-            >
-              <View
-                style={[
-                  styles.iconChip,
-                  {
-                    backgroundColor:
-                      paymentMethod === 'apple_pay' ? 'rgba(255,255,255,0.22)' : colors.inputBg,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="logo-apple"
-                  size={18}
-                  color={paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.text}
-                />
-              </View>
-              <View style={styles.methodCopy}>
-                <Text
-                  style={[
-                    styles.methodTitle,
-                    { color: paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.text },
-                  ]}
-                >
-                  Apple Pay
-                </Text>
-                <Text
-                  style={[
-                    styles.methodSubtitle,
-                    { color: paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.muted },
-                  ]}
-                >
-                  Instant checkout · mock
-                </Text>
-              </View>
-              <Ionicons
-                name={paymentMethod === 'apple_pay' ? 'checkmark-circle' : 'ellipse-outline'}
-                size={20}
-                color={paymentMethod === 'apple_pay' ? '#FFFFFF' : colors.hint}
-              />
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={() => setPaymentMethod('test_card')}
-              activeOpacity={0.85}
-              style={[
-                styles.methodRow,
-                paymentMethod === 'test_card'
-                  ? styles.methodRowSelected
-                  : { backgroundColor: '#FFFFFF', borderColor: colors.border },
-              ]}
-            >
-              <View
-                style={[
-                  styles.iconChip,
-                  {
-                    backgroundColor:
-                      paymentMethod === 'test_card' ? 'rgba(255,255,255,0.22)' : colors.inputBg,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name="card-outline"
-                  size={18}
-                  color={paymentMethod === 'test_card' ? '#FFFFFF' : colors.text}
-                />
-              </View>
-              <View style={styles.methodCopy}>
-                <Text
-                  style={[
-                    styles.methodTitle,
-                    { color: paymentMethod === 'test_card' ? '#FFFFFF' : colors.text },
-                  ]}
-                >
-                  Test Card
-                </Text>
-                <Text
-                  style={[
-                    styles.methodSubtitle,
-                    { color: paymentMethod === 'test_card' ? '#FFFFFF' : colors.muted },
-                  ]}
-                >
-                  Visa •••• 4242
-                </Text>
-              </View>
-              <Ionicons
-                name={paymentMethod === 'test_card' ? 'checkmark-circle' : 'ellipse-outline'}
-                size={20}
-                color={paymentMethod === 'test_card' ? '#FFFFFF' : colors.hint}
-              />
-            </TouchableOpacity>
+            <Text style={[styles.hint, { color: colors.muted, marginBottom: 12 }]}>
+              Pay securely with Apple Pay or a card. Stripe handles your payment details —
+              Hoppr never sees your card number.
+            </Text>
 
-            <TouchableOpacity
-              onPress={handleMockPay}
-              disabled={
-                submitting ||
-                uploadingReceipt ||
-                !pickupName.trim() ||
-                !receiptPhotoUrl ||
-                !isConnected
-              }
-              activeOpacity={0.85}
-              style={[
-                styles.button,
-                styles.payButton,
-                { backgroundColor: colors.buttonBg },
-                (submitting ||
+            {isStripeConfigured() ? (
+              <StripePayButton
+                disabled={
+                  submitting ||
                   uploadingReceipt ||
-                  !isConnected ||
                   !pickupName.trim() ||
-                  !receiptPhotoUrl) &&
-                  styles.buttonDisabled,
-              ]}
-            >
-              {submitting ? (
-                <View style={styles.payLoading}>
-                  <ActivityIndicator color={colors.buttonText} />
-                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>Authorizing…</Text>
-                </View>
-              ) : (
+                  !receiptPhotoUrl ||
+                  !isConnected
+                }
+                label={`Pay ${formatCents(TOTAL_FEE_CENTS)}`}
+                onCreateOrder={createAwaitingPaymentOrder}
+                onPaid={handlePaymentSucceeded}
+                onUnpaid={handlePaymentUnpaid}
+                onProcessingChange={setSubmitting}
+              />
+            ) : (
+              <View
+                style={[
+                  styles.button,
+                  styles.payButton,
+                  { backgroundColor: colors.buttonBg, opacity: 0.42 },
+                ]}
+              >
                 <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                  Pay {formatCents(TOTAL_FEE_CENTS)}
+                  Card payments aren’t set up yet
                 </Text>
-              )}
-            </TouchableOpacity>
+              </View>
+            )}
             </BottomSheetView>
           </BottomSheet>
         </GestureHandlerRootView>
@@ -1713,6 +2176,33 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     color: '#111827',
     marginBottom: 12,
+  },
+  recentRow: {
+    gap: 10,
+    paddingRight: 4,
+    marginBottom: 20,
+  },
+  recentChip: {
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    minWidth: 160,
+    maxWidth: 240,
+    gap: 2,
+  },
+  recentChipTitle: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  recentChipMeta: {
+    fontSize: 13,
+  },
+  missingHint: {
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 10,
   },
   list: {
     gap: 10,

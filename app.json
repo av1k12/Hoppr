@@ -10,11 +10,21 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "com.campusdelivery.hoppr",
       "infoPlist": {
-        "LSApplicationQueriesSchemes": ["maps"]
+        "LSApplicationQueriesSchemes": [
+          "maps"
+        ],
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
+      "package": "com.campusdelivery.hoppr",
+      "config": {
+        "googleMaps": {
+          "apiKey": "AIzaSyBbWcxs9bUStWZbqPAf5rVGHG10YsRVVQ4"
+        }
+      },
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -75,7 +85,10 @@
       ],
       "expo-image",
       "expo-asset",
-      "expo-notifications"
+      "expo-notifications",
+      "@sentry/react-native",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true

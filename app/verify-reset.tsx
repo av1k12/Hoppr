@@ -16,6 +16,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  type TextInputInstance,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -60,7 +61,7 @@ export default function VerifyResetScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [sending, setSending] = useState(false);
   const [passwordFocused, setPasswordFocused] = useState(false);
-  const codeInputRef = useRef<TextInput>(null);
+  const codeInputRef = useRef<TextInputInstance>(null);
 
   useEffect(() => {
     setPasswordResetActive(true);

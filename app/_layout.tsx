@@ -1,6 +1,12 @@
+import * as Sentry from '@sentry/react-native';
 import { useFonts } from 'expo-font';
 import { DefaultTheme, Stack, ThemeProvider, usePathname, useRouter } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import * as WebBrowser from 'expo-web-browser';
+
+// Completes any pending in-app auth session (e.g. Stripe Connect onboarding
+// opened with openAuthSessionAsync) when the app resumes from a redirect.
+WebBrowser.maybeCompleteAuthSession();
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -16,6 +22,18 @@ import { useAppStore } from '@/stores/app';
 import type { Session } from '@supabase/supabase-js';
 
 const AUTH_ROUTES = new Set(['/login', '/forgot-password', '/verify-reset', '/verify']);
+
+// Crash reporting (Sentry). No-op until the owner creates a Sentry project
+// and sets EXPO_PUBLIC_SENTRY_DSN (see .env.example) — no events are sent
+// without a DSN, and no DSN is bundled in the repo.
+const sentryDsn = process.env.EXPO_PUBLIC_SENTRY_DSN ?? '';
+if (sentryDsn) {
+  Sentry.init({
+    dsn: sentryDsn,
+    // No performance tracing until the owner opts in.
+    tracesSampleRate: 0,
+  });
+}
 
 function isUsableStripeKey(key?: string) {
   if (!key) return false;
@@ -35,7 +53,7 @@ function SafeStripeProvider({ children }: { children: ReactNode }) {
     return (
       <StripeProvider
         publishableKey={publishableKey}
-        merchantIdentifier="merchant.campusdelivery"
+        merchantIdentifier="merchant.com.campusdelivery"
       >
         <>{children}</>
       </StripeProvider>
@@ -69,7 +87,7 @@ export const unstable_settings = {
 // Prevent the splash screen from auto-hiding before asset loading is complete.
 SplashScreen.preventAutoHideAsync();
 
-export default function RootLayout() {
+function RootLayout() {
   const [loaded, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
@@ -187,3 +205,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 });
+
+// Sentry.wrap adds an error boundary around the root so uncaught render
+// errors are reported instead of silently blanking the app. Without a DSN
+// configured above this is a pass-through.
+export default Sentry.wrap(RootLayout);

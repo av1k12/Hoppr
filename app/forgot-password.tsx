@@ -137,7 +137,7 @@ export default function ForgotPasswordScreen() {
           keyboardType="email-address"
           textContentType="emailAddress"
           autoComplete="email"
-          placeholder="you@purdue.edu"
+          placeholder="you@university.edu"
           placeholderTextColor={colors.hint}
           editable={!sending}
           style={[

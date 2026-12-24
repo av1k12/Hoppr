@@ -235,6 +235,18 @@ export type OrderTrackingSheetProps = {
   orderStatus: OrderStatus;
   statusCopy: string;
   pickupCode?: string | null;
+  /** "PIN locked until 9:41 PM" — shown under the PIN when locked out. */
+  pinLockoutMessage?: string | null;
+  /** Requester action: new PIN + clear the lockout (reset-pickup-code). */
+  onResetPin?: () => void;
+  resettingPin?: boolean;
+  /** Sweeper flagged the walker offline — cancel comes with a refund. */
+  walkerOffline?: boolean;
+  /** Order flagged for support review (report / walker failure). */
+  supportFlagged?: boolean;
+  /** Dropoff may be edited pre-pickup (pending_match / matched). */
+  dropoffEditable?: boolean;
+  onEditDropoff?: () => void;
   unattendedDropoff?: boolean;
   dropoffPhotoUrl?: string | null;
   isPendingMatch: boolean;
@@ -255,6 +267,13 @@ export default function OrderTrackingSheet({
   orderStatus,
   statusCopy,
   pickupCode,
+  pinLockoutMessage = null,
+  onResetPin,
+  resettingPin = false,
+  walkerOffline = false,
+  supportFlagged = false,
+  dropoffEditable = false,
+  onEditDropoff,
   unattendedDropoff = false,
   dropoffPhotoUrl = null,
   isPendingMatch,
@@ -339,14 +358,26 @@ export default function OrderTrackingSheet({
         {isPendingMatch ? <SearchingRadar colors={colors} /> : null}
 
         {waitingForWalkerGps ? (
-          <Text style={[styles.gpsHint, { color: colors.muted }]}>Waiting for courier GPS…</Text>
+          <Text style={[styles.gpsHint, { color: colors.muted }]}>Waiting for your Hopper’s location…</Text>
+        ) : null}
+
+        {walkerOffline ? (
+          <Text style={[styles.gpsHint, { color: colors.text }]}>
+            Your Hopper’s location hasn’t updated in a while — they may be offline. If you cancel now, you’ll get a refund.
+          </Text>
+        ) : null}
+
+        {supportFlagged ? (
+          <Text style={[styles.gpsHint, { color: colors.muted }]}>
+            This order is flagged for support review.
+          </Text>
         ) : null}
 
         {unattendedDropoff ? (
           <View style={styles.unattendedCard}>
-            <Text style={styles.unattendedTitle}>Courier left your order at the door!</Text>
+            <Text style={styles.unattendedTitle}>Your order was left at the door!</Text>
             <Text style={styles.unattendedCopy}>
-              You were unresponsive, so your Hopper left the bag. Please pick it up ASAP.
+              Your Hopper left the bag at the door. Please pick it up soon.
             </Text>
             {dropoffPhotoUrl ? (
               <TouchableOpacity
@@ -379,6 +410,21 @@ export default function OrderTrackingSheet({
             <Text style={[styles.pinHint, { color: colors.hint }]}>
               Share this code with your courier
             </Text>
+            {pinLockoutMessage ? (
+              <Text style={[styles.pinHint, { color: colors.text }]}>{pinLockoutMessage}</Text>
+            ) : null}
+            {pinLockoutMessage && onResetPin ? (
+              <TouchableOpacity
+                onPress={onResetPin}
+                disabled={resettingPin}
+                activeOpacity={0.85}
+                style={[styles.photoButton, { backgroundColor: colors.buttonBg, marginTop: 8 }]}
+              >
+                <Text style={[styles.photoButtonText, { color: colors.buttonText }]}>
+                  {resettingPin ? 'Resetting…' : 'Reset PIN'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
         </View>
@@ -391,6 +437,17 @@ export default function OrderTrackingSheet({
               <Text style={[styles.summaryMeta, { color: colors.muted }]}>
                 Pickup for {pickupName}
               </Text>
+            </View>
+          </View>
+          <View style={styles.summaryRow}>
+            <Ionicons name="location-outline" size={18} color={colors.muted} />
+            <View style={styles.summaryCopy}>
+              <Text style={[styles.summaryValue, { color: colors.text }]}>{dropoffName}</Text>
+              {dropoffEditable && onEditDropoff ? (
+                <TouchableOpacity onPress={onEditDropoff} activeOpacity={0.85}>
+                  <Text style={[styles.summaryMeta, { color: colors.accent }]}>Change dropoff</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
           </View>
         </View>

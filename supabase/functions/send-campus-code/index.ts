@@ -5,6 +5,11 @@ import {
   randomFourDigitCode,
 } from '../_shared/campusEmail.ts';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import {
+  checkSendLimit,
+  createSupabaseRateLimitStore,
+  recordSuccessfulSend,
+} from '../_shared/rateLimit.ts';
 
 const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
 
@@ -52,11 +57,22 @@ Deno.serve(async (req) => {
       return jsonResponse({ error: 'Use your university email ending in .edu.' }, 400);
     }
 
+    const admin = createClient(supabaseUrl, serviceRoleKey);
+    const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    // Max 5 code emails per address per hour (see _shared/rateLimit.ts).
+    const sendLimit = await checkSendLimit(rateLimitStore, email, 'campus', Date.now());
+    if (!sendLimit.allowed) {
+      const minutes = Math.ceil(sendLimit.retryAfterSeconds / 60);
+      return jsonResponse(
+        { error: `Too many codes requested. Try again in about ${minutes} minute(s).` },
+        429
+      );
+    }
+
     const code = randomFourDigitCode();
-    console.log('GENERATED CAMPUS CODE:', code);
 
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
-    const admin = createClient(supabaseUrl, serviceRoleKey);
 
     await admin.from('campus_verifications').delete().eq('user_id', user.id).eq('email', email);
 
@@ -106,6 +122,9 @@ Deno.serve(async (req) => {
         502
       );
     }
+
+    // Only a delivered email consumes send quota.
+    await recordSuccessfulSend(rateLimitStore, email, 'campus', Date.now());
 
     return jsonResponse({ success: true });
   } catch (err) {

@@ -23,6 +23,9 @@ alter table public.active_walks
 alter table public.active_walks alter column destination_node_id drop not null;
 
 drop function if exists public.find_orders_within_detour(uuid, double precision);
+-- The 4-arg version may already exist (applied via the dashboard without a
+-- recorded migration); drop it too so the CREATE below does not fail.
+drop function if exists public.find_orders_within_detour(uuid, double precision, double precision, double precision);
 
 create function public.find_orders_within_detour(
   p_destination_id uuid default null,

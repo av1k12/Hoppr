@@ -34,6 +34,8 @@ export type CourierDeliveryPanelProps = {
   photoError: string | null;
   pickupInput: string;
   codeError: string | null;
+  /** "PIN locked until 9:41 PM" — shown to the walker at the door. */
+  pinLockoutMessage?: string | null;
   updatingOrder: boolean;
   canConfirmPickup: boolean;
   canCompleteDelivery: boolean;
@@ -41,6 +43,8 @@ export type CourierDeliveryPanelProps = {
   chatUnread?: boolean;
   onOpenChat: () => void;
   onReleaseOrder: () => void;
+  /** Walker exit: 'restaurant_problem' (matched) or 'cant_complete' (picked_up/arrived). */
+  onFailDelivery: (kind: 'cant_complete' | 'restaurant_problem') => void;
   onCapturePhoto: () => void;
   onConfirmPickup: () => void;
   onArriveAtDorm: () => void;
@@ -51,7 +55,7 @@ export type CourierDeliveryPanelProps = {
   presentation?: 'screen' | 'sheet';
 };
 
-const DELIVERY_SNAP_POINTS = [280, '85%'] as const;
+const DELIVERY_SNAP_POINTS: (string | number)[] = [280, '85%'];
 const SHEET_HANDLE_HEIGHT = 24;
 
 export default function CourierDeliveryPanel({
@@ -68,6 +72,7 @@ export default function CourierDeliveryPanel({
   photoError,
   pickupInput,
   codeError,
+  pinLockoutMessage = null,
   updatingOrder,
   canConfirmPickup,
   canCompleteDelivery,
@@ -75,6 +80,7 @@ export default function CourierDeliveryPanel({
   chatUnread = false,
   onOpenChat,
   onReleaseOrder,
+  onFailDelivery,
   onCapturePhoto,
   onConfirmPickup,
   onArriveAtDorm,
@@ -160,7 +166,7 @@ export default function CourierDeliveryPanel({
             style={[styles.secondaryBtn, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
           >
             <Ionicons name="chatbubble-ellipses-outline" size={16} color={colors.text} />
-            <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Chat with Requester</Text>
+            <Text style={[styles.secondaryBtnText, { color: colors.text }]}>Message the student</Text>
             {chatUnread ? <View style={styles.unreadDot} /> : null}
           </TouchableOpacity>
         </View>
@@ -255,6 +261,16 @@ export default function CourierDeliveryPanel({
                   Can’t pick this up? Release order
                 </Text>
               </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => onFailDelivery('restaurant_problem')}
+                disabled={updatingOrder}
+                activeOpacity={0.8}
+                style={styles.quietLink}
+              >
+                <Text style={[styles.quietLinkText, { color: colors.muted }]}>
+                  Problem at the restaurant? Cancel &amp; refund
+                </Text>
+              </TouchableOpacity>
             </>
           ) : null}
 
@@ -282,6 +298,10 @@ export default function CourierDeliveryPanel({
               />
               {codeError ? (
                 <Text style={[styles.errorText, { color: colors.error }]}>{codeError}</Text>
+              ) : pinLockoutMessage ? (
+                <Text style={[styles.sectionHint, { color: colors.muted }]}>
+                  {pinLockoutMessage} — ask the requester to reset the PIN.
+                </Text>
               ) : (
                 <Text style={[styles.sectionHint, { color: colors.hint }]}>
                   Enter the code from the requester at the door.
@@ -305,29 +325,51 @@ export default function CourierDeliveryPanel({
                   </Text>
                 )}
               </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => onFailDelivery('cant_complete')}
+                disabled={updatingOrder}
+                activeOpacity={0.8}
+                style={styles.quietLink}
+              >
+                <Text style={[styles.quietLinkText, { color: colors.muted }]}>
+                  I can’t complete this delivery
+                </Text>
+              </TouchableOpacity>
             </>
           ) : null}
 
         {phase === 'on_the_way' ? (
-          <TouchableOpacity
-            onPress={onArriveAtDorm}
-            disabled={updatingOrder || !isConnected}
-            activeOpacity={0.85}
-            style={[
-              styles.primaryBtn,
-              styles.arriveBtn,
-              { backgroundColor: colors.buttonBg },
-              (updatingOrder || !isConnected) && styles.disabled,
-            ]}
-          >
-            {updatingOrder ? (
-              <ActivityIndicator color={colors.buttonText} />
-            ) : (
-              <Text style={[styles.primaryBtnText, { color: colors.buttonText }]}>
-                I’ve Arrived at Dorm
+          <>
+            <TouchableOpacity
+              onPress={onArriveAtDorm}
+              disabled={updatingOrder || !isConnected}
+              activeOpacity={0.85}
+              style={[
+                styles.primaryBtn,
+                styles.arriveBtn,
+                { backgroundColor: colors.buttonBg },
+                (updatingOrder || !isConnected) && styles.disabled,
+              ]}
+            >
+              {updatingOrder ? (
+                <ActivityIndicator color={colors.buttonText} />
+              ) : (
+                <Text style={[styles.primaryBtnText, { color: colors.buttonText }]}>
+                  I’ve Arrived at Dorm
+                </Text>
+              )}
+            </TouchableOpacity>
+            <TouchableOpacity
+              onPress={() => onFailDelivery('cant_complete')}
+              disabled={updatingOrder}
+              activeOpacity={0.8}
+              style={styles.quietLink}
+            >
+              <Text style={[styles.quietLinkText, { color: colors.muted }]}>
+                I can’t complete this delivery
               </Text>
-            )}
-          </TouchableOpacity>
+            </TouchableOpacity>
+          </>
         ) : null}
     </>
   );

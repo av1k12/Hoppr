@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import type { RecentOrder } from '@/lib/reorder';
 import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
@@ -56,6 +57,9 @@ type AppStore = {
   pushNotificationsEnabled: boolean;
   passwordResetActive: boolean;
   pendingCampusVerify: boolean;
+  /** One-tap reorder set from Past orders; the Order tab consumes and clears it. */
+  pendingReorder: RecentOrder | null;
+  setPendingReorder: (order: RecentOrder | null) => void;
   hydrate: () => Promise<void>;
   setSession: (user: { id: string; email?: string | null } | null) => void;
   setAppearance: (appearance: AppearancePreference) => Promise<void>;
@@ -73,6 +77,11 @@ export const useAppStore = create<AppStore>((set) => ({
   pushNotificationsEnabled: true,
   passwordResetActive: false,
   pendingCampusVerify: false,
+  pendingReorder: null,
+
+  setPendingReorder: (order) => {
+    set({ pendingReorder: order });
+  },
 
   hydrate: async () => {
     const [appearanceValue, pushValue, sessionResult] = await Promise.all([
@@ -128,6 +137,7 @@ export const useAppStore = create<AppStore>((set) => ({
       pushNotificationsEnabled: true,
       passwordResetActive: false,
       pendingCampusVerify: false,
+      pendingReorder: null,
     });
   },
 }));

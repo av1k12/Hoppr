@@ -2,9 +2,13 @@ import { ensureAuthenticatedUser } from '@/lib/auth';
 import { toEwktPoint } from '@/lib/geo';
 import { supabase } from '@/lib/supabase';
 
-const SEED_PAYMENT_REF = 'dev_seed';
-const PLACEHOLDER_DROPOFF_PHOTO =
-  'https://images.unsplash.com/photo-1522708323590-d24dbb6b0267?auto=format&fit=crop&w=1200&q=70';
+/** Dev-only seed logging: silent in production builds. */
+function seedLog(message: string, detail?: unknown) {
+  if (__DEV__) {
+    // eslint-disable-next-line no-console
+    console.log(message, detail);
+  }
+}
 
 const CAMPUS_RESTAURANTS = [
   { name: 'Ford Dining Court', longitude: -86.9196, latitude: 40.4323 },
@@ -50,10 +54,10 @@ async function insertSeedRow<T extends Record<string, unknown>>(
       : await query.select().maybeSingle();
 
     if (error) throw error;
-    console.log(`[seed] inserted ${table}`, payload);
+    seedLog(`[seed] inserted ${table}`, payload);
     return data;
   } catch (error) {
-    console.log(`[seed] insert failed for table "${table}"`, {
+    seedLog(`[seed] insert failed for table "${table}"`, {
       table,
       columns: Object.keys(payload),
       payload,
@@ -76,7 +80,7 @@ async function renameLegacyEarhartNode() {
     .update({ name: 'Earhart Hall' })
     .eq('id', earhart.id);
   if (renameError) throw renameError;
-  console.log('[seed] renamed campus_nodes Earhart → Earhart Hall');
+  seedLog('[seed] renamed campus_nodes Earhart → Earhart Hall');
 }
 
 async function ensureNamedRows(
@@ -100,9 +104,9 @@ async function ensureNamedRows(
         .update({ location, ...extras })
         .eq('id', known);
       if (updateError) {
-        console.log(`[seed] location update failed for ${table} "${row.name}"`, updateError);
+        seedLog(`[seed] location update failed for ${table} "${row.name}"`, updateError);
       } else {
-        console.log(`[seed] updated ${table} location`, { name: row.name, location });
+        seedLog(`[seed] updated ${table} location`, { name: row.name, location });
       }
       ids.push(known);
       continue;
@@ -133,7 +137,7 @@ async function ensureNamedRows(
           `Could not create ${row.name} in ${table}. Add campus locations in Supabase or relax insert policies.`
         );
       }
-      console.log(`[seed] falling back to existing ${table} row after insert failure`, {
+      seedLog(`[seed] falling back to existing ${table} row after insert failure`, {
         table,
         payload,
         error,
@@ -185,23 +189,21 @@ export async function seedDemoScenario() {
   const wileyId = nodeIds[wileyIndex] ?? nodeIds[0];
   const earhartId = nodeIds[earhartIndex] ?? nodeIds[0];
 
-  const matchedAt = new Date(Date.now() - 45 * 60 * 1000).toISOString();
+  // Dev demo order: created as 'awaiting_payment', the only status a
+  // client may insert (see supabase/migrations/
+  // 20261223180000_orders_insert_status_guard.sql). It cannot be seeded
+  // as 'delivered' -- delivery is service-role only -- so the demo order
+  // now starts unpaid, as a real order does.
   const orderPayload = {
     requester_id: user.id,
-    walker_id: user.id,
     restaurant_id: restaurantId,
     dropoff_node_id: wileyId,
     pickup_code: '4242',
     pickup_name: 'John D.',
-    status: 'delivered',
+    status: 'awaiting_payment',
     base_delivery_fee: 249,
     detour_fee: 0,
     platform_fee: 99,
-    stripe_payment_intent_id: SEED_PAYMENT_REF,
-    dropoff_photo_url: PLACEHOLDER_DROPOFF_PHOTO,
-    matched_at: matchedAt,
-    rating: 5,
-    review_comment: 'Fast Wiley drop. Demo seed order.',
     tip_amount: 200,
   };
 

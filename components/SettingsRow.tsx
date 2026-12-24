@@ -39,7 +39,7 @@ export function SettingsRow({
         </Text>
       ) : null}
       {right}
-      {showChevron && !right ? (
+      {showChevron && (!right || expanded !== undefined) ? (
         <Ionicons
           name={expanded ? 'chevron-down' : 'chevron-forward'}
           size={18}

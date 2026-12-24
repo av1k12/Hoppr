@@ -1,5 +1,7 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { LatLngPoint } from '@/lib/geo';
+import { reportError } from '@/lib/logger';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -27,6 +29,18 @@ export type SelectedLocation = {
 type LocationSearchBarProps = {
   placeholder: string;
   onLocationSelect: (location: SelectedLocation) => void;
+  /**
+   * Center for the Places autocomplete location bias. When null or omitted
+   * the search falls back to the Purdue campus center, so callers that do
+   * not know the device location keep working unchanged.
+   */
+  biasCenter?: LatLngPoint | null;
+  /**
+   * Name to show in the field when the parent prefills a place (default
+   * dorm, reorder). The field only follows changes to this value, so the
+   * student can still type freely after a prefill.
+   */
+  selectedLabel?: string | null;
 };
 
 type PlaceSuggestion = {
@@ -72,17 +86,41 @@ function suggestionFromPrediction(
   };
 }
 
-export default function LocationSearchBar({ placeholder, onLocationSelect }: LocationSearchBarProps) {
+export default function LocationSearchBar({
+  placeholder,
+  onLocationSelect,
+  biasCenter,
+  selectedLabel,
+}: LocationSearchBarProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
   const apiKey = process.env.EXPO_PUBLIC_GOOGLE_MAPS_API_KEY ?? '';
+  // The bias follows the orderer's device when known; otherwise it stays on
+  // the Purdue default. Derived as primitives so the search effect below
+  // re-runs only when the actual center changes, not on object identity.
+  const biasLatitude = biasCenter?.latitude ?? PURDUE_LATITUDE;
+  const biasLongitude = biasCenter?.longitude ?? PURDUE_LONGITUDE;
   const [query, setQuery] = useState('');
   const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
   const [searching, setSearching] = useState(false);
+  const [searched, setSearched] = useState(false);
   const [open, setOpen] = useState(false);
   const skipSearch = useRef(false);
+  const appliedLabelRef = useRef<string | null>(null);
   const onSelectRef = useRef(onLocationSelect);
   onSelectRef.current = onLocationSelect;
+
+  // A prefilled place (default dorm, reorder) shows its name in the field.
+  // Only a new label applies, so typing after a prefill is never clobbered.
+  useEffect(() => {
+    if (!selectedLabel) return;
+    if (appliedLabelRef.current === selectedLabel) return;
+    appliedLabelRef.current = selectedLabel;
+    skipSearch.current = true;
+    setQuery(selectedLabel);
+    setSuggestions([]);
+    setOpen(false);
+  }, [selectedLabel]);
 
   useEffect(() => {
     if (!apiKey) return;
@@ -93,6 +131,7 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
     }
     if (trimmed.length < 2) {
       setSuggestions([]);
+      setSearched(false);
       setOpen(false);
       return;
     }
@@ -115,7 +154,7 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
               includedRegionCodes: ['us'],
               locationBias: {
                 circle: {
-                  center: { latitude: PURDUE_LATITUDE, longitude: PURDUE_LONGITUDE },
+                  center: { latitude: biasLatitude, longitude: biasLongitude },
                   radius: PURDUE_RADIUS_METERS,
                 },
               },
@@ -129,12 +168,14 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
             .map((suggestion) => suggestionFromPrediction(suggestion.placePrediction))
             .filter((suggestion): suggestion is PlaceSuggestion => suggestion !== null);
           setSuggestions(next);
+          setSearched(true);
           setOpen(true);
         } catch (error) {
           if (controller.signal.aborted) return;
-          console.error('Places API Error:', error);
+          reportError(error, { message: 'Places autocomplete failed' });
           setSuggestions([]);
-          setOpen(false);
+          setSearched(true);
+          setOpen(true);
         } finally {
           if (!controller.signal.aborted) setSearching(false);
         }
@@ -145,7 +186,7 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
       clearTimeout(timer);
       controller.abort();
     };
-  }, [apiKey, query]);
+  }, [apiKey, query, biasLatitude, biasLongitude]);
 
   async function selectPlace(suggestion: PlaceSuggestion) {
     if (!apiKey) return;
@@ -180,7 +221,7 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       onSelectRef.current({ name, lat, lng, placeId });
     } catch (error) {
-      console.error('Places API Error:', error);
+      reportError(error, { message: 'Places details failed' });
     } finally {
       setSearching(false);
     }
@@ -190,11 +231,14 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
     return (
       <View style={[styles.missingKey, { backgroundColor: colors.inputBg }]}>
         <Text style={[styles.missingKeyText, { color: colors.muted }]}>
-          Place search needs EXPO_PUBLIC_GOOGLE_MAPS_API_KEY.
+          Search isn’t available right now. Please try again in a bit.
         </Text>
       </View>
     );
   }
+
+  const showEmptyState =
+    open && !searching && searched && suggestions.length === 0 && query.trim().length >= 2;
 
   return (
     <View style={styles.container}>
@@ -214,7 +258,16 @@ export default function LocationSearchBar({ placeholder, onLocationSelect }: Loc
       {searching ? (
         <ActivityIndicator color="#FF5A1F" style={styles.spinner} size="small" />
       ) : null}
-      {open && suggestions.length > 0 ? (
+      {showEmptyState ? (
+        <View style={styles.list}>
+          <View style={styles.row}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>No places found</Text>
+            <Text style={[styles.rowMeta, { color: colors.muted }]}>
+              Try the full name, or a nearby landmark.
+            </Text>
+          </View>
+        </View>
+      ) : open && suggestions.length > 0 ? (
         <View style={styles.list}>
           {suggestions.map((item, index) => (
             <View key={item.placeId}>

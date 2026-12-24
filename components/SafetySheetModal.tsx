@@ -2,6 +2,8 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { playSuccessSound } from '@/lib/audio';
+import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
+import { notifyOtherPartyOfReport } from '@/lib/orderNotifications';
 import { supabase } from '@/lib/supabase';
 import BottomSheet, {
   BottomSheetBackdrop,
@@ -157,6 +159,12 @@ export default function SafetySheetModal({
 
       if (error) throw error;
 
+      // The report itself is write-only (no SELECT policy by design), so
+      // nothing would ever happen with it unless someone is told: the
+      // order is flagged for support review by a DB trigger, and the
+      // other party gets a push here. No auto-refund on reports.
+      void notifyOtherPartyOfReport(orderId, reason);
+
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
@@ -256,6 +264,37 @@ export default function SafetySheetModal({
         return;
       }
 
+      // complete-delivery only completes from 'arrived'. If the order is
+      // still 'picked_up', mark arrival first — the walker is at the door
+      // by definition here. From 'matched' the order has not been picked
+      // up yet, so there is nothing to leave at the door.
+      const { data: orderRow, error: orderError } = await supabase
+        .from('orders')
+        .select('status')
+        .eq('id', orderId)
+        .maybeSingle();
+      if (orderError) throw orderError;
+      if (!orderRow) {
+        Alert.alert('No active order', 'Could not load this order. Refresh and try again.');
+        return;
+      }
+      const orderStatus = String((orderRow as { status?: string }).status ?? '');
+      if (orderStatus === 'matched') {
+        Alert.alert('Pick up first', 'Pick up the order before leaving it at the door.');
+        return;
+      }
+      if (orderStatus === 'picked_up') {
+        const { error: arriveError } = await supabase
+          .from('orders')
+          .update({ status: 'arrived' })
+          .eq('id', orderId)
+          .eq('status', 'picked_up');
+        if (arriveError) throw arriveError;
+      } else if (orderStatus !== 'arrived') {
+        Alert.alert('Leave at door unavailable', `This order is ${orderStatus}.`);
+        return;
+      }
+
       const result = await ImagePicker.launchCameraAsync({
         mediaTypes: ['images'],
         allowsEditing: true,
@@ -268,38 +307,22 @@ export default function SafetySheetModal({
       const photoUrl = await uploadDropoffPhoto(orderId, result.assets[0].uri);
       await persistDropoffPhotoUrl(orderId, userData.user.id, photoUrl);
 
-      const completion = {
-        status: 'delivered' as const,
-        dropoff_photo_url: photoUrl,
-        unattended_dropoff: true,
-      };
-      const { data: delivered, error: orderError } = await supabase
-        .from('orders')
-        .update(completion)
-        .eq('id', orderId)
-        .in('status', ['arrived', 'picked_up', 'matched'])
-        .select('id')
-        .maybeSingle();
-
-      if (orderError) {
-        const missingFlag =
-          isMissingColumnError(orderError) &&
-          (orderError.message ?? '').toLowerCase().includes('unattended_dropoff');
-        if (!missingFlag) throw orderError;
-
-        const { data: withoutFlag, error: fallbackError } = await supabase
-          .from('orders')
-          .update({ status: 'delivered', dropoff_photo_url: photoUrl })
-          .eq('id', orderId)
-          .in('status', ['arrived', 'picked_up', 'matched'])
-          .select('id')
-          .maybeSingle();
-        if (fallbackError) throw fallbackError;
-        if (!withoutFlag) {
-          throw new Error('Could not mark the order delivered. Refresh and try again.');
+      // Leave-at-door completes the delivery through the complete-delivery
+      // Edge Function (unattended mode, photo proof required). A direct
+      // client UPDATE to delivered is rejected by the status trigger.
+      const { error: completeError } = await supabase.functions.invoke(
+        'complete-delivery',
+        {
+          body: {
+            order_id: orderId,
+            unattended: true,
+            dropoff_photo_url: photoUrl,
+          },
         }
-      } else if (!delivered) {
-        throw new Error('Could not mark the order delivered. Refresh and try again.');
+      );
+      if (completeError) {
+        const serverMessage = await edgeFunctionErrorMessage(completeError);
+        throw new Error(serverMessage ?? 'Could not mark the order delivered. Refresh and try again.');
       }
 
       await supabase.from('active_walks').update({ is_matched: true }).eq('walker_id', userData.user.id);
@@ -311,6 +334,7 @@ export default function SafetySheetModal({
           reason: ORDERER_UNRESPONSIVE,
           details: details.trim() || 'Completed via leave-at-door with dropoff photo.',
         });
+        void notifyOtherPartyOfReport(orderId, ORDERER_UNRESPONSIVE);
       }
 
       playSuccessSound();
@@ -611,7 +635,7 @@ const styles = StyleSheet.create({
     zIndex: 40,
   },
   sheetBackdrop: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: 'rgba(0, 0, 0, 0.45)',
   },
   sheet: {

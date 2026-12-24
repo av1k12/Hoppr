@@ -4,14 +4,17 @@ import LocationSearchBar, { SelectedLocation } from '@/components/LocationSearch
 import { BASE_EARNING_CENTS } from '@/components/EarningsSummary';
 import MapViewContainer from '@/components/MapViewContainer';
 import ProfileHeaderButton from '@/components/ProfileHeaderButton';
+import { useOrdererLocationBias } from '@/hooks/useOrdererLocationBias';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
 import { LatLngPoint, toEwktPoint } from '@/lib/geo';
+import { reportError } from '@/lib/logger';
 import { resolveOrderPlaces } from '@/lib/orderPlace';
 import { acceptPendingOrder, findPendingOrderForDropoff } from '@/lib/matching';
 import { alertIfOffline } from '@/lib/network';
-import { notifyChatMessage, notifyRequesterOfRelease, registerExpoPushToken } from '@/lib/orderNotifications';
+import { notifyChatMessage, notifyRequesterOfRelease, notifyRequesterOfStatus, registerExpoPushToken } from '@/lib/orderNotifications';
+import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
@@ -150,12 +153,15 @@ export default function WalkerScreen() {
   const [destination, setDestination] = useState<SelectedLocation | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
   const [travelMode, setTravelMode] = useState<HopTravelMode>('walking');
+  const [routeOptionsOpen, setRouteOptionsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [activeDelivery, setActiveDelivery] = useState<ActiveDelivery | null>(null);
   const [pickupInput, setPickupInput] = useState('');
   const [codeError, setCodeError] = useState<string | null>(null);
+  /** "PIN locked until 9:41 PM" — from pin-lockout-status, shown at the door. */
+  const [pinLockoutMessage, setPinLockoutMessage] = useState<string | null>(null);
   const [pickupPhotoUri, setPickupPhotoUri] = useState<string | null>(null);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [updatingOrder, setUpdatingOrder] = useState(false);
@@ -179,6 +185,10 @@ export default function WalkerScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const userId = useAppStore((state) => state.userId);
   const { isConnected, realtimeEpoch } = useRealtimeReconnect();
+  // Bias the "Where are you heading?" Places search toward the walker's live
+  // device location (Purdue center fallback inside LocationSearchBar when
+  // unavailable), same as the order screen — so a UC walker sees UC places.
+  const walkerBiasCenter = useOrdererLocationBias();
 
   const clearActiveDeliveryLocal = useCallback(() => {
     activeDeliveryIdRef.current = null;
@@ -307,6 +317,42 @@ export default function WalkerScreen() {
     return () => clearInterval(timer);
   }, [activeDelivery?.order.id]);
 
+  // PIN lockout visibility: while arrived, poll the lockout state so the
+  // walker sees "PIN locked until HH:MM" instead of guessing why the code
+  // keeps failing. The requester can reset the PIN from their screen.
+  useEffect(() => {
+    if (!activeDelivery || activeDelivery.order.status !== 'arrived') {
+      setPinLockoutMessage(null);
+      return;
+    }
+    let cancelled = false;
+    async function refreshLockout() {
+      const { data } = await supabase.functions.invoke('pin-lockout-status', {
+        body: { order_id: activeDelivery!.order.id },
+      });
+      if (cancelled || !data) return;
+      const locked = (data as { locked?: boolean }).locked === true;
+      const until = (data as { locked_until?: string | null }).locked_until ?? null;
+      if (!locked || !until) {
+        setPinLockoutMessage(null);
+        return;
+      }
+      const date = new Date(until);
+      const hours = date.getHours();
+      const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+      const ampm = hours < 12 ? 'AM' : 'PM';
+      setPinLockoutMessage(
+        `PIN locked until ${hour12}:${String(date.getMinutes()).padStart(2, '0')} ${ampm}`
+      );
+    }
+    void refreshLockout();
+    const timer = setInterval(() => void refreshLockout(), 30000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [activeDelivery?.order.id, activeDelivery?.order.status]);
+
   useEffect(() => {
     if (!liveWalk || activeDelivery) return;
 
@@ -402,7 +448,7 @@ export default function WalkerScreen() {
       }
       await presentIncomingOffer(order, true);
     } catch (error: any) {
-      console.warn('Failed to load pending dropoff orders:', error?.message);
+      reportError(error, { message: 'Failed to load pending dropoff orders' });
     }
   }, [presentIncomingOffer, userId]);
 
@@ -420,7 +466,7 @@ export default function WalkerScreen() {
         .update({ is_matched: false })
         .eq('id', walk.id);
       if (error) {
-        console.warn('Failed to reopen walk after cancel:', error.message);
+        reportError(error, { message: 'Failed to reopen walk after cancel' });
       }
     }
 
@@ -483,34 +529,6 @@ export default function WalkerScreen() {
       setIncomingOffer(null);
     },
     [clearActiveDeliveryLocal, loadIncomingOffer, releaseCancelledDelivery]
-  );
-
-  const handlePendingOrderInsert = useCallback(
-    async (payload: RealtimePostgresChangesPayload<Order>) => {
-      const next = payload.new as Order;
-      if (next.status !== 'pending_match') return;
-      if (activeDeliveryIdRef.current) return;
-      void loadIncomingOffer();
-    },
-    [loadIncomingOffer]
-  );
-
-  const handlePendingOrderUpdate = useCallback(
-    async (payload: RealtimePostgresChangesPayload<Order>) => {
-      const next = payload.new as Order;
-      if (activeDeliveryIdRef.current) return;
-
-      if (next.status === 'pending_match') {
-        void loadIncomingOffer();
-        return;
-      }
-
-      if (incomingOfferIdRef.current === next.id) {
-        setIncomingOffer(null);
-        void loadIncomingOffer();
-      }
-    },
-    [loadIncomingOffer]
   );
 
   const openChat = useCallback(() => {
@@ -577,33 +595,22 @@ export default function WalkerScreen() {
       return;
     }
 
+    // Walker discovery polls the matching RPC instead of subscribing to
+    // Realtime INSERT/UPDATE events on orders. Realtime only delivers rows
+    // the walker can SELECT, and pending orders are no longer visible to
+    // strangers (the orders SELECT policy is party-only) — the RPC is
+    // SECURITY DEFINER and returns only orders within the walker's detour,
+    // without exposing pickup codes. Updates to the walker's own active
+    // delivery still arrive over the walker-order-matches channel above,
+    // because the walker is a party to those rows.
     void loadIncomingOffer();
 
-    const destinationKey = liveWalk.destinationPlaceId || liveWalk.destinationNodeId || liveWalk.id;
-    const channel = supabase
-      .channel(`walker-pending-orders-${destinationKey}-${realtimeEpoch}`)
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'orders',
-        },
-        handlePendingOrderInsert
-      )
-      .on(
-        'postgres_changes',
-        {
-          event: 'UPDATE',
-          schema: 'public',
-          table: 'orders',
-        },
-        handlePendingOrderUpdate
-      )
-      .subscribe();
+    const timer = setInterval(() => {
+      void loadIncomingOffer();
+    }, 15000);
 
     return () => {
-      removeRealtimeChannel(channel);
+      clearInterval(timer);
     };
   }, [
     liveWalk?.destinationNodeId,
@@ -612,10 +619,7 @@ export default function WalkerScreen() {
     liveWalk?.destinationLng,
     liveWalk?.id,
     activeDelivery,
-    realtimeEpoch,
     loadIncomingOffer,
-    handlePendingOrderInsert,
-    handlePendingOrderUpdate,
   ]);
 
   async function bootstrap() {
@@ -892,6 +896,9 @@ export default function WalkerScreen() {
       setPickupPhotoUri(null);
       setPhotoError(null);
       setActiveDelivery(await hydrateDelivery(accepted));
+      // Remote push to the requester — the "Hopper matched" signal must
+      // reach a closed app, not just the requester's own poll.
+      void notifyRequesterOfStatus(accepted.id, 'matched', accepted.restaurant_name);
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
@@ -977,7 +984,6 @@ export default function WalkerScreen() {
     if (!activeDelivery) return;
 
     const orderId = activeDelivery.order.id;
-    const requesterId = activeDelivery.order.requester_id;
     setUpdatingOrder(true);
     try {
       const { data: userData } = await supabase.auth.getUser();
@@ -989,46 +995,22 @@ export default function WalkerScreen() {
 
       declinedOrderIdsRef.current.add(orderId);
 
-      const { data: existing } = await supabase
-        .from('orders')
-        .select('declined_by')
-        .eq('id', orderId)
-        .maybeSingle();
-
-      const prior = Array.isArray(existing?.declined_by) ? existing.declined_by : [];
-      const updatedDeclines = prior.includes(currentUserId) ? prior : [...prior, currentUserId];
-
-      let { error } = await supabase
-        .from('orders')
-        .update({
-          status: 'pending_match',
-          walker_id: null,
-          matched_at: null,
-          declined_by: updatedDeclines,
-        })
-        .eq('id', orderId)
-        .eq('status', 'matched');
-
-      if (
-        error &&
-        isMissingColumnError(error) &&
-        (error.message ?? '').toLowerCase().includes('declined_by')
-      ) {
-        const retry = await supabase
-          .from('orders')
-          .update({
-            status: 'pending_match',
-            walker_id: null,
-            matched_at: null,
-          })
-          .eq('id', orderId)
-          .eq('status', 'matched');
-        error = retry.error;
+      // The release goes through the release-order Edge Function: a direct
+      // client UPDATE cannot return an order to the pool, because the RLS
+      // policy requires the new row to still satisfy the party check and a
+      // released order has walker_id NULL and a requester who is not the
+      // caller. The function verifies the caller is the matched walker and
+      // performs the update with the service role.
+      const { error: releaseError } = await supabase.functions.invoke(
+        'release-order',
+        { body: { order_id: orderId } }
+      );
+      if (releaseError) {
+        const serverMessage = await edgeFunctionErrorMessage(releaseError);
+        throw new Error(serverMessage ?? 'Failed to release this order.');
       }
 
-      if (error) throw error;
-
-      void notifyRequesterOfRelease(requesterId);
+      void notifyRequesterOfRelease(orderId);
 
       if (liveWalk) {
         await supabase.from('active_walks').update({ is_matched: false }).eq('id', liveWalk.id);
@@ -1041,6 +1023,62 @@ export default function WalkerScreen() {
       setCodeError(null);
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to release this order.');
+    } finally {
+      setUpdatingOrder(false);
+    }
+  }
+
+  async function handleFailDelivery(kind: 'cant_complete' | 'restaurant_problem') {
+    if (!activeDelivery || updatingOrder) return;
+    const orderId = activeDelivery.order.id;
+    const status = activeDelivery.order.status;
+    const isRestaurantProblem = kind === 'restaurant_problem';
+
+    const copy = isRestaurantProblem
+      ? 'The restaurant can’t fulfil this order. It will be cancelled and the requester refunded in full.'
+      : status === 'matched'
+        ? 'The order will go back to the match pool for another walker.'
+        : 'You’ll be unassigned and the order flagged for support review. No refund is issued automatically.';
+    Alert.alert(isRestaurantProblem ? 'Problem at the restaurant?' : 'Can’t complete this delivery?', copy, [
+      { text: 'Keep it', style: 'cancel' },
+      {
+        text: isRestaurantProblem ? 'Cancel & refund' : 'Report problem',
+        style: 'destructive',
+        onPress: () => void confirmFailDelivery(orderId, kind),
+      },
+    ]);
+  }
+
+  async function confirmFailDelivery(orderId: string, kind: 'cant_complete' | 'restaurant_problem') {
+    setUpdatingOrder(true);
+    try {
+      const { data, error } = await supabase.functions.invoke('fail-delivery', {
+        body: { order_id: orderId, kind },
+      });
+      if (error) {
+        const serverMessage = await edgeFunctionErrorMessage(error);
+        throw new Error(serverMessage ?? 'Failed to report the problem.');
+      }
+      const outcome = (data as { outcome?: string }).outcome ?? '';
+      if (liveWalk) {
+        await supabase.from('active_walks').update({ is_matched: false }).eq('id', liveWalk.id);
+      }
+      setChatVisible(false);
+      setSafetyVisible(false);
+      setActiveDelivery(null);
+      setPickupInput('');
+      setPickupPhotoUri(null);
+      setCodeError(null);
+      Alert.alert(
+        'Reported',
+        outcome === 'cancelled_and_refunded'
+          ? 'The order was cancelled and the requester refunded.'
+          : outcome === 'released_to_pool'
+            ? 'The order is back in the match pool for another walker.'
+            : 'The order is flagged for support review.'
+      );
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Failed to report the problem.');
     } finally {
       setUpdatingOrder(false);
     }
@@ -1077,6 +1115,7 @@ export default function WalkerScreen() {
         order: { ...(data as Order), pickup_photo_url: pickupPhotoUrl },
       });
       setPickupPhotoUri(null);
+      void notifyRequesterOfStatus(activeDelivery.order.id, 'picked_up', activeDelivery.order.restaurant_name);
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
@@ -1166,31 +1205,50 @@ export default function WalkerScreen() {
     }
   }
 
-  async function handleArriveAtDorm() {
-    if (alertIfOffline(isConnected)) return;
-    if (!activeDelivery || activeDelivery.order.status !== 'picked_up') return;
+  /**
+   * Marks the active order arrived (picked_up -> arrived) and posts the
+   * dorm-arrival chat message. Returns the refreshed delivery, or null
+   * when the move could not be made. complete-delivery only completes
+   * from 'arrived', so both the "I've arrived" button and the PIN
+   * handoff use this: the handoff marks arrival first when the order is
+   * still 'picked_up' instead of failing with a 409.
+   */
+  async function markArrivedAtDorm(): Promise<ActiveDelivery | null> {
+    if (!activeDelivery || activeDelivery.order.status !== 'picked_up') return null;
 
-    setUpdatingOrder(true);
-    try {
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData?.user) {
-        Alert.alert('Authentication', 'Sign in is required to mark arrival.');
-        return;
-      }
+    const { data: userData, error: userError } = await supabase.auth.getUser();
+    if (userError || !userData?.user) {
+      Alert.alert('Authentication', 'Sign in is required to mark arrival.');
+      return null;
+    }
 
-      const { data: arrivedOrder, error: statusError } = await supabase
+    const { data: arrivedOrder, error: statusError } = await supabase
+      .from('orders')
+      .update({ status: 'arrived' })
+      .eq('id', activeDelivery.order.id)
+      .eq('status', 'picked_up')
+      .select('*')
+      .maybeSingle();
+
+    if (statusError) throw statusError;
+    const transitioned = Boolean(arrivedOrder);
+    let orderRow = arrivedOrder as Order | null;
+    if (!orderRow) {
+      // No row matched: the order is already 'arrived' in the database
+      // (stale local state) or it moved elsewhere. Re-read it to find out.
+      const { data: fresh, error: freshError } = await supabase
         .from('orders')
-        .update({ status: 'arrived' })
-        .eq('id', activeDelivery.order.id)
-        .eq('status', 'picked_up')
         .select('*')
+        .eq('id', activeDelivery.order.id)
         .maybeSingle();
-
-      if (statusError) throw statusError;
-      if (!arrivedOrder) {
+      if (freshError) throw freshError;
+      if (!fresh || (fresh as Order).status !== 'arrived') {
         throw new Error('Could not mark arrival. Refresh and try again.');
       }
+      orderRow = fresh as Order;
+    }
 
+    if (transitioned) {
       const { error: messageError } = await supabase.from('order_messages').insert({
         order_id: activeDelivery.order.id,
         sender_id: userData.user.id,
@@ -1198,17 +1256,31 @@ export default function WalkerScreen() {
         content: DORM_ARRIVAL_MESSAGE,
       });
 
-      setActiveDelivery(await hydrateDelivery(arrivedOrder as Order));
-      setArrivedAtDorm(true);
-      playAlertSound();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-
       if (messageError) {
         Alert.alert(
           'You’re marked as arrived',
           'The requester may not have gotten a chat ping. Ask them for the 4-digit PIN at the door.'
         );
       }
+    }
+
+    const hydrated = await hydrateDelivery(orderRow);
+    setActiveDelivery(hydrated);
+    setArrivedAtDorm(true);
+    void notifyRequesterOfStatus(orderRow.id, 'arrived', orderRow.restaurant_name);
+    return hydrated;
+  }
+
+  async function handleArriveAtDorm() {
+    if (alertIfOffline(isConnected)) return;
+    if (!activeDelivery || activeDelivery.order.status !== 'picked_up') return;
+
+    setUpdatingOrder(true);
+    try {
+      const arrived = await markArrivedAtDorm();
+      if (!arrived) return;
+      playAlertSound();
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to notify the requester that you’ve arrived.');
     } finally {
@@ -1223,20 +1295,25 @@ export default function WalkerScreen() {
       Alert.alert('Arrive first', 'Mark that you’ve arrived at the dorm before completing the handoff.');
       return;
     }
-    if (activeDelivery.order.status === 'picked_up' && !arrivedAtDorm) {
-      Alert.alert('Arrive first', 'Mark that you’ve arrived at the dorm before completing the handoff.');
-      return;
+    if (activeDelivery.order.status === 'picked_up') {
+      // complete-delivery only completes from 'arrived': mark arrival
+      // first (same move as the "I've arrived" button) instead of
+      // failing the handoff with a 409.
+      try {
+        const arrived = await markArrivedAtDorm();
+        if (!arrived) {
+          Alert.alert('Arrive first', 'Mark that you’ve arrived at the dorm before completing the handoff.');
+          return;
+        }
+      } catch (err: any) {
+        Alert.alert('Error', err.message || 'Could not mark arrival. Try again.');
+        return;
+      }
     }
 
     const entered = pickupInput.trim();
     if (entered.length !== 4) {
       setCodeError('Enter the 4-digit handoff PIN from the requester.');
-      return;
-    }
-
-    if (entered !== activeDelivery.order.pickup_code) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setCodeError('That PIN does not match this order. Ask the requester for the 4-digit code.');
       return;
     }
 
@@ -1249,18 +1326,22 @@ export default function WalkerScreen() {
         return;
       }
 
-      const { data: deliveredOrder, error: orderError } = await supabase
-        .from('orders')
-        .update({ status: 'delivered' })
-        .eq('id', activeDelivery.order.id)
-        .in('status', ['arrived', 'picked_up'])
-        .eq('pickup_code', entered)
-        .select('id')
-        .maybeSingle();
-
-      if (orderError) throw orderError;
-      if (!deliveredOrder) {
-        throw new Error('Could not complete delivery. Refresh and try again.');
+      // The PIN is verified server-side by the complete-delivery Edge
+      // Function, which is the only path to `delivered`: a direct client
+      // UPDATE to delivered is rejected by the status trigger, so the PIN
+      // cannot be skipped. No client-side comparison happens here.
+      const { error: completeError } = await supabase.functions.invoke(
+        'complete-delivery',
+        { body: { order_id: activeDelivery.order.id, pickup_code: entered } }
+      );
+      if (completeError) {
+        const serverMessage = await edgeFunctionErrorMessage(completeError);
+        if (serverMessage && /PIN|code/i.test(serverMessage)) {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          setCodeError(serverMessage);
+          return;
+        }
+        throw new Error(serverMessage ?? 'Could not complete delivery. Refresh and try again.');
       }
 
       const { error: walkError } = await supabase
@@ -1279,6 +1360,35 @@ export default function WalkerScreen() {
       playCompleteSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert('Delivery complete', 'The handoff PIN was verified and the order is marked delivered.');
+
+      // Pay the walker their share (delivery + detour fees, plus tip if set)
+      // via a Stripe transfer to their Connect account. The Edge Function
+      // verifies delivery, payment, and onboarding server-side, so a failed
+      // payout here never blocks the delivery itself.
+      void (async () => {
+        const { data, error } = await supabase.functions.invoke('payout-walker', {
+          body: { order_id: activeDelivery.order.id },
+        });
+        if (error) {
+          const message = String(error.message ?? '');
+          if (/payout setup|payout account|onboarding/i.test(message)) {
+            Alert.alert(
+              'Payout setup needed',
+              'Your delivery is complete, but your payout could not be sent. Finish payout setup in your Profile to receive your earnings.'
+            );
+          } else {
+            reportError(error, { message: 'payout-walker failed' });
+          }
+          return;
+        }
+        const amountCents = Number((data as { amount_cents?: number })?.amount_cents ?? NaN);
+        if (Number.isFinite(amountCents) && amountCents > 0) {
+          Alert.alert(
+            'Payout sent',
+            `Your $${(amountCents / 100).toFixed(2)} payout is on its way to your connected account.`
+          );
+        }
+      })();
     } catch (err: any) {
       const message = err.message || 'Failed to complete delivery.';
       setCodeError(message);
@@ -1445,6 +1555,7 @@ export default function WalkerScreen() {
             photoError={photoError}
             pickupInput={pickupInput}
             codeError={codeError}
+            pinLockoutMessage={pinLockoutMessage}
             updatingOrder={updatingOrder}
             canConfirmPickup={canConfirmPickup}
             canCompleteDelivery={canCompleteDelivery}
@@ -1452,6 +1563,7 @@ export default function WalkerScreen() {
             chatUnread={chatUnread}
             onOpenChat={openChat}
             onReleaseOrder={handleReleaseOrder}
+            onFailDelivery={handleFailDelivery}
             onCapturePhoto={captureOrderPhoto}
             onConfirmPickup={handleConfirmPickup}
             onArriveAtDorm={handleArriveAtDorm}
@@ -1495,7 +1607,7 @@ export default function WalkerScreen() {
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
       <View style={styles.pageHeader}>
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-          {isOnline ? 'Route Active' : 'Start a Hop'}
+          {isOnline ? 'Route Active' : 'Start delivering'}
         </Text>
         <View style={styles.headerActions}>
           <SafetyHeaderButton onPress={openSafety} size={36} />
@@ -1516,9 +1628,31 @@ export default function WalkerScreen() {
             <LocationSearchBar
               placeholder="Where are you heading?"
               onLocationSelect={setDestination}
+              biasCenter={walkerBiasCenter}
             />
           </View>
 
+          <TouchableOpacity
+            onPress={() => setRouteOptionsOpen((open) => !open)}
+            activeOpacity={0.8}
+            style={[styles.optionsToggle, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: routeOptionsOpen }}
+          >
+            <View style={styles.optionsToggleCopy}>
+              <Text style={[styles.optionsToggleTitle, { color: colors.text }]}>Route options</Text>
+              <Text style={[styles.optionsToggleMeta, { color: colors.muted }]}>
+                {travelMode === 'walking' ? 'Walking' : 'Bike / scooter'} · ~{Math.round(detourMeters / 80)} min off route
+              </Text>
+            </View>
+            <Ionicons
+              name={routeOptionsOpen ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color={colors.muted}
+            />
+          </TouchableOpacity>
+          {routeOptionsOpen ? (
+          <>
           <Text style={[styles.sectionLabel, { color: colors.text }]}>How are you getting there?</Text>
           <View style={styles.modeRow}>
             <TouchableOpacity
@@ -1590,15 +1724,15 @@ export default function WalkerScreen() {
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.sliderHeader}>
               <View>
-                <Text style={[styles.sectionLabel, { color: colors.text }]}>Detour tolerance</Text>
+                <Text style={[styles.sectionLabel, { color: colors.text }]}>How far off your route will you go?</Text>
                 <Text style={[styles.hint, { color: colors.hint }]}>
-                  About {Math.round(detourMeters / 80)} min extra{' '}
-                  {travelMode === 'bicycling' ? 'ride' : 'walk'}
+                  The farther you’ll go, the more orders you’ll see.
                 </Text>
               </View>
               <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
                 <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
-                  {Math.round(detourMeters)} m
+                  ~{Math.round(detourMeters / 80)} min extra{' '}
+                  {travelMode === 'bicycling' ? 'ride' : 'walk'}
                 </Text>
               </View>
             </View>
@@ -1620,6 +1754,8 @@ export default function WalkerScreen() {
               thumbTintColor={colors.accent}
             />
           </View>
+          </>
+          ) : null}
 
           <TouchableOpacity
             onPress={handleStartWalk}
@@ -1635,7 +1771,7 @@ export default function WalkerScreen() {
               <ActivityIndicator color={colors.buttonText} />
             ) : (
               <Text style={[styles.buttonText, { color: colors.buttonText }]}>
-                Check in & find orders
+                Go online & find orders
               </Text>
             )}
           </TouchableOpacity>
@@ -1741,6 +1877,28 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 10,
     marginBottom: 20,
+  },
+  optionsToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    marginBottom: 20,
+  },
+  optionsToggleCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  optionsToggleTitle: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  optionsToggleMeta: {
+    fontSize: 13,
   },
   modeOption: {
     flex: 1,

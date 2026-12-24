@@ -15,6 +15,8 @@ import {
   runDiagnostics,
   type DiagnosticReport,
 } from '@/lib/healthCheck';
+import { reportError } from '@/lib/logger';
+import { formatRatingSummary } from '@/lib/walkerRatings';
 import { resetDevData, seedDemoScenario } from '@/lib/seedTestData';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
@@ -22,6 +24,7 @@ import { CampusNode, Order, Profile } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import { Stack, router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
+import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
@@ -41,6 +44,14 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SUPPORT_PHONE_DISPLAY = '513-331-4504';
 const SUPPORT_SMS = 'sms:5133314504';
+
+/**
+ * Where Stripe sends the walker after onboarding. This is the same https
+ * URL set as STRIPE_CONNECT_RETURN_URL / STRIPE_CONNECT_REFRESH_URL on the
+ * server. The in-app sheet closes the moment Stripe redirects here, so the
+ * walker never sees the page — it is a landing pad, not a website.
+ */
+const CONNECT_RETURN_URL = 'https://vtemiouwlmgrmnbbgmcf.supabase.co/';
 
 function initialsFor(email: string | null, name?: string | null) {
   const fromName = name
@@ -66,6 +77,23 @@ function formatCents(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
 }
 
+/** Five stars for a walker's average rating; filled up to the rounded average. */
+function RatingStars({ value, color }: { value: number; color: string }) {
+  const filled = Math.round(value);
+  return (
+    <View style={styles.ratingStars}>
+      {[1, 2, 3, 4, 5].map((star) => (
+        <Ionicons
+          key={star}
+          name={star <= filled ? 'star' : 'star-outline'}
+          size={16}
+          color={color}
+        />
+      ))}
+    </View>
+  );
+}
+
 export default function ProfileScreen() {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
@@ -74,6 +102,7 @@ export default function ProfileScreen() {
   const email = useAppStore((state) => state.email);
   const pushNotificationsEnabled = useAppStore((state) => state.pushNotificationsEnabled);
   const setPushNotificationsEnabled = useAppStore((state) => state.setPushNotificationsEnabled);
+  const setPendingReorder = useAppStore((state) => state.setPendingReorder);
   const signOut = useAppStore((state) => state.signOut);
 
   const [profile, setProfile] = useState<Profile | null>(null);
@@ -90,11 +119,20 @@ export default function ProfileScreen() {
   const [personalOpen, setPersonalOpen] = useState(false);
   const [dormOpen, setDormOpen] = useState(false);
   const [earningsOpen, setEarningsOpen] = useState(false);
+  const [ratingOpen, setRatingOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
   const [healthReport, setHealthReport] = useState<DiagnosticReport | null>(null);
   const [healthExpanded, setHealthExpanded] = useState(true);
+  const [connectingPayouts, setConnectingPayouts] = useState(false);
+  /**
+   * Payout confirmation shown only after the server confirms the real
+   * Connect status — never just because the onboarding sheet closed.
+   * 'connected' is the moment-of-completion banner; the persistent
+   * at-a-glance state lives on the Payouts & Earnings row (checkmark).
+   */
+  const [payoutsBanner, setPayoutsBanner] = useState<'connected' | 'incomplete' | null>(null);
 
   const loadCompletedDeliveries = useCallback(async (userId: string) => {
     const { data, error } = await supabase
@@ -157,6 +195,93 @@ export default function ProfileScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /**
+   * Calls create-connect-account and syncs the profile state. Returns the
+   * onboarding URL (null when onboarding is already complete).
+   */
+  async function fetchConnectAccount(): Promise<{
+    accountId: string;
+    onboardingUrl: string | null;
+    onboardingComplete: boolean;
+  }> {
+    const { data, error } = await supabase.functions.invoke('create-connect-account', {
+      body: {},
+    });
+    if (error) throw new Error(error.message || 'Could not open payout setup.');
+    const result = (data ?? {}) as {
+      account_id?: string;
+      onboarding_url?: string | null;
+      onboarding_complete?: boolean;
+    };
+    const onboardingComplete = Boolean(result.onboarding_complete);
+    const accountId = String(result.account_id ?? '');
+    if (accountId) {
+      setProfile((current) =>
+        current
+          ? {
+              ...current,
+              stripe_account_id: accountId,
+              stripe_onboarding_complete: onboardingComplete,
+            }
+          : current
+      );
+    }
+    return {
+      accountId,
+      onboardingUrl: result.onboarding_url ? String(result.onboarding_url) : null,
+      onboardingComplete,
+    };
+  }
+
+  /**
+   * Stripe Connect onboarding for walker payouts. Opens Stripe's hosted
+   * onboarding as a sheet INSIDE Hoppr (expo-web-browser), never Safari:
+   * when Stripe redirects to the return URL the sheet closes itself and
+   * the walker is back in the app. Tapping again when an account exists
+   * refreshes the onboarding status.
+   */
+  async function handleSetupPayouts() {
+    if (connectingPayouts) return;
+    setConnectingPayouts(true);
+    try {
+      const first = await fetchConnectAccount();
+      if (first.onboardingComplete) {
+        // Already connected (e.g. tapped "Check payout status"): confirm it
+        // in place instead of opening onboarding again.
+        setPayoutsBanner('connected');
+        return;
+      }
+      const onboardingUrl = first.onboardingUrl;
+      if (!onboardingUrl) throw new Error('Could not open payout setup. Try again.');
+
+      const authResult = await WebBrowser.openAuthSessionAsync(
+        onboardingUrl,
+        CONNECT_RETURN_URL
+      );
+      if (authResult.type !== 'success') {
+        // Swiped down or cancelled before finishing: the sheet closing
+        // alone proves nothing, so check nothing yet — show the retry card
+        // and let the walker decide.
+        setPayoutsBanner('incomplete');
+        return;
+      }
+
+      // The sheet closed after Stripe redirected: ask the server whether
+      // onboarding is now complete and show the fresh state. Only a
+      // confirmed complete status earns the "You're all set" banner.
+      const refreshed = await fetchConnectAccount();
+      setPayoutsBanner(refreshed.onboardingComplete ? 'connected' : 'incomplete');
+    } catch (err: any) {
+      reportError(err, { message: 'handleSetupPayouts failed' });
+      Alert.alert(
+        'Payout setup isn’t available right now',
+        'Please try again in a bit. If it keeps failing, contact support.'
+      );
+    } finally {
+      setConnectingPayouts(false);
+    }
+  }
 
   async function persistFullName(nextRaw: string) {
     const next = nextRaw.trim();
@@ -286,7 +411,7 @@ export default function ProfileScreen() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       Alert.alert(
         'Demo seeded',
-        'Added Purdue campus spots (if missing), a completed Ford → Wiley order with tip and photo, a live walk toward Earhart, and a walker chat message.'
+        'Added campus spots (if missing), a completed Ford → Wiley order with tip and photo, a live walk toward Earhart, and a walker chat message.'
       );
     } catch (err: any) {
       Alert.alert('Seed failed', err.message || 'Could not seed the demo scenario.');
@@ -456,11 +581,74 @@ export default function ProfileScreen() {
                     { color: verified ? colors.success : colors.accentText },
                   ]}
                 >
-                  {verified ? 'Verified Courier' : 'Verification pending'}
+                  {verified ? 'Verified student' : 'Verify your campus email'}
                 </Text>
               </View>
             </View>
           </View>
+
+          {payoutsBanner === 'connected' ? (
+            <View
+              style={[
+                styles.payoutsBanner,
+                { backgroundColor: colors.successSoft, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="checkmark-circle" size={24} color={colors.success} />
+              <View style={styles.payoutsBannerCopy}>
+                <Text style={[styles.payoutsBannerTitle, { color: colors.text }]}>
+                  You’re all set
+                </Text>
+                <Text style={[styles.payoutsBannerText, { color: colors.muted }]}>
+                  Payouts are ready. You can start accepting orders — your earnings
+                  will go to your bank after each delivery.
+                </Text>
+              </View>
+              <TouchableOpacity
+                onPress={() => setPayoutsBanner(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss"
+              >
+                <Ionicons name="close" size={18} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : payoutsBanner === 'incomplete' ? (
+            <View
+              style={[
+                styles.payoutsBanner,
+                { backgroundColor: colors.warningSoft, borderColor: colors.border },
+              ]}
+            >
+              <Ionicons name="alert-circle" size={24} color={colors.warning} />
+              <View style={styles.payoutsBannerCopy}>
+                <Text style={[styles.payoutsBannerTitle, { color: colors.text }]}>
+                  Setup isn’t finished yet
+                </Text>
+                <Text style={[styles.payoutsBannerText, { color: colors.muted }]}>
+                  Finish payout setup to receive your earnings.
+                </Text>
+                <TouchableOpacity
+                  onPress={handleSetupPayouts}
+                  disabled={connectingPayouts}
+                  activeOpacity={0.7}
+                  style={styles.payoutsBannerAction}
+                >
+                  <Text style={[styles.payoutsBannerActionText, { color: colors.accent }]}>
+                    {connectingPayouts ? 'Opening…' : 'Continue setup'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+              <TouchableOpacity
+                onPress={() => setPayoutsBanner(null)}
+                hitSlop={10}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss"
+              >
+                <Ionicons name="close" size={18} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
 
           <Text style={[styles.sectionLabel, { color: colors.muted }]}>Account & Identity</Text>
           <SettingsGroup colors={colors}>
@@ -525,7 +713,7 @@ export default function ProfileScreen() {
             ) : null}
           </SettingsGroup>
 
-          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Courier & Deliveries</Text>
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Delivering & earnings</Text>
           <SettingsGroup colors={colors}>
             <SettingsRow
               colors={colors}
@@ -534,6 +722,13 @@ export default function ProfileScreen() {
               value={formatCents(totalEarnedCents)}
               expanded={earningsOpen}
               onPress={() => setEarningsOpen((open) => !open)}
+              right={
+                profile?.stripe_onboarding_complete ? (
+                  <Ionicons name="checkmark-circle" size={20} color={colors.success} />
+                ) : profile?.stripe_account_id ? (
+                  <Ionicons name="alert-circle" size={20} color={colors.warning} />
+                ) : undefined
+              }
             />
             {earningsOpen ? (
               <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
@@ -547,11 +742,64 @@ export default function ProfileScreen() {
                 {completedDeliveries.length === 0 ? (
                   <EarningsEmptyState colors={colors} />
                 ) : null}
+                <View style={{ marginTop: 12 }}>
+                  <Text style={[styles.expandLabel, { color: colors.muted }]}>
+                    Payout account
+                  </Text>
+                  <Text style={[styles.expandValue, { color: colors.text }]}>
+                    {profile?.stripe_onboarding_complete
+                      ? 'Connected — earnings go to your bank via Stripe.'
+                      : profile?.stripe_account_id
+                        ? 'Setup started — finish it on Stripe to receive payouts.'
+                        : 'Not set up — connect a bank account to receive payouts.'}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={handleSetupPayouts}
+                    disabled={connectingPayouts}
+                    activeOpacity={0.7}
+                    style={styles.inlineLink}
+                  >
+                    {connectingPayouts ? (
+                      <ActivityIndicator color={colors.accent} />
+                    ) : (
+                      <Text style={[styles.inlineLinkText, { color: colors.accent }]}>
+                        {profile?.stripe_onboarding_complete
+                          ? 'Check payout status'
+                          : profile?.stripe_account_id
+                            ? 'Continue payout setup'
+                            : 'Set up payouts'}
+                      </Text>
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
             ) : null}
             <SettingsRow
               colors={colors}
-              title="Courier Verification"
+              title="Hopper rating"
+              icon="star-outline"
+              value={formatRatingSummary(profile?.rating_avg, profile?.rating_count)}
+              expanded={ratingOpen}
+              onPress={() => setRatingOpen((open) => !open)}
+              right={
+                (profile?.rating_count ?? 0) > 0 &&
+                typeof profile?.rating_avg === 'number' ? (
+                  <RatingStars value={profile.rating_avg} color={colors.warning} />
+                ) : undefined
+              }
+            />
+            {ratingOpen ? (
+              <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
+                <Text style={[styles.expandValue, { color: colors.text }]}>
+                  {(profile?.rating_count ?? 0) > 0
+                    ? 'After each delivery, the requester can rate you 1–5 stars. This is your average across all rated deliveries.'
+                    : 'No ratings yet. After your first delivery, the requester can rate you 1–5 stars, and your average will show here.'}
+                </Text>
+              </View>
+            ) : null}
+            <SettingsRow
+              colors={colors}
+              title="Campus verification"
               icon="shield-checkmark-outline"
               value={verified ? 'Verified' : 'Pending'}
               onPress={() => {
@@ -593,6 +841,23 @@ export default function ProfileScreen() {
               title="Help & Support"
               icon="help-circle-outline"
               onPress={handleSupportPress}
+              showDivider={false}
+            />
+          </SettingsGroup>
+
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Legal</Text>
+          <SettingsGroup colors={colors}>
+            <SettingsRow
+              colors={colors}
+              title="Terms of Service"
+              icon="document-text-outline"
+              onPress={() => router.push('/terms')}
+            />
+            <SettingsRow
+              colors={colors}
+              title="Privacy Policy"
+              icon="shield-outline"
+              onPress={() => router.push('/privacy')}
               showDivider={false}
             />
           </SettingsGroup>
@@ -700,7 +965,7 @@ export default function ProfileScreen() {
             </>
           ) : null}
 
-          <Text style={styles.version}>Hopper v1.0.0 (Purdue Campus)</Text>
+          <Text style={styles.version}>Hopper v1.0.0</Text>
         </ScrollView>
       )}
 
@@ -713,7 +978,15 @@ export default function ProfileScreen() {
           setVerificationVisible(false);
         }}
       />
-      <OrderHistoryModal visible={historyVisible} onClose={() => setHistoryVisible(false)} />
+      <OrderHistoryModal
+        visible={historyVisible}
+        onClose={() => setHistoryVisible(false)}
+        onReorder={(recent) => {
+          setPendingReorder(recent);
+          setHistoryVisible(false);
+          router.push('/(tabs)/two');
+        }}
+      />
 
       <Modal
         visible={nameEditVisible}
@@ -838,6 +1111,41 @@ const styles = StyleSheet.create({
   badgeText: {
     fontSize: 12,
     fontWeight: '600',
+  },
+  payoutsBanner: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 12,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 16,
+    marginBottom: 20,
+  },
+  payoutsBannerCopy: {
+    flex: 1,
+    gap: 4,
+  },
+  payoutsBannerTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  payoutsBannerText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  payoutsBannerAction: {
+    marginTop: 6,
+    alignSelf: 'flex-start',
+  },
+  payoutsBannerActionText: {
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  ratingStars: {
+    flexDirection: 'row',
+    gap: 1,
+    alignItems: 'center',
   },
   sectionLabel: {
     fontSize: 13,

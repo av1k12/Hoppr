@@ -1,5 +1,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
+import {
+  checkVerifyLimit,
+  clearRateLimit,
+  createSupabaseRateLimitStore,
+  recordFailedVerifyAttempt,
+} from '../_shared/rateLimit.ts';
 
 const EDU_EMAIL = /^[^\s@]+@[^\s@]+\.edu$/i;
 
@@ -48,6 +54,17 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    // Max 5 wrong guesses per issued code (see _shared/rateLimit.ts).
+    const verifyLimit = await checkVerifyLimit(rateLimitStore, email, 'campus', Date.now());
+    if (!verifyLimit.allowed) {
+      return jsonResponse(
+        { error: 'Too many incorrect attempts. Request a new code.' },
+        429
+      );
+    }
+
     const { data: row, error: lookupError } = await admin
       .from('campus_verifications')
       .select('id, code, expires_at')
@@ -64,6 +81,20 @@ Deno.serve(async (req) => {
     }
 
     if (!row || row.code !== code) {
+      const { codeExhausted } = await recordFailedVerifyAttempt(
+        rateLimitStore,
+        email,
+        'campus',
+        Date.now()
+      );
+      if (codeExhausted) {
+        // Burn the code so it cannot be brute-forced further.
+        await admin.from('campus_verifications').delete().eq('user_id', user.id).eq('email', email);
+        return jsonResponse(
+          { error: 'Too many incorrect attempts. Request a new code.' },
+          429
+        );
+      }
       return jsonResponse({ error: 'Incorrect or expired code.' }, 400);
     }
 
@@ -105,6 +136,7 @@ Deno.serve(async (req) => {
     }
 
     await admin.from('campus_verifications').delete().eq('user_id', user.id).eq('email', email);
+    await clearRateLimit(rateLimitStore, email, 'campus');
 
     return jsonResponse({ success: true, profile });
   } catch (err) {
