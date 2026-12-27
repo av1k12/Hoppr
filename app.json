@@ -86,7 +86,12 @@
       "expo-image",
       "expo-asset",
       "expo-notifications",
-      "@sentry/react-native",
+      [
+        "@sentry/react-native",
+        {
+          "disableAutoUpload": true
+        }
+      ],
       "expo-status-bar",
       "expo-web-browser",
       [
