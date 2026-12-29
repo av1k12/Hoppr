@@ -1815,7 +1815,10 @@ export default function RequesterScreen() {
       </View>
       {recentOrders.length > 0 ? (
         <>
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>Order again</Text>
+          <View style={styles.sectionLabelRow}>
+            <Ionicons name="time-outline" size={18} color={colors.accent} />
+            <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Order again</Text>
+          </View>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -1828,10 +1831,10 @@ export default function RequesterScreen() {
                 activeOpacity={0.85}
                 style={[
                   styles.recentChip,
-                  { borderColor: colors.border, backgroundColor: colors.inputBg },
+                  { borderColor: colors.border, backgroundColor: colors.accentSoft },
                 ]}
               >
-                <Text style={[styles.recentChipTitle, { color: colors.text }]} numberOfLines={1}>
+                <Text style={[styles.recentChipTitle, { color: colors.accentText }]} numberOfLines={1}>
                   {recent.restaurantName}
                 </Text>
                 <Text style={[styles.recentChipMeta, { color: colors.muted }]} numberOfLines={1}>
@@ -1842,7 +1845,10 @@ export default function RequesterScreen() {
           </ScrollView>
         </>
       ) : null}
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Restaurant</Text>
+      <View style={styles.sectionLabelRow}>
+        <Ionicons name="restaurant-outline" size={18} color={colors.accent} />
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Restaurant</Text>
+      </View>
       <View style={styles.placeSearch}>
         <LocationSearchBar
           placeholder="Search restaurants"
@@ -1852,7 +1858,10 @@ export default function RequesterScreen() {
         />
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Dropoff destination</Text>
+      <View style={styles.sectionLabelRow}>
+        <Ionicons name="location-outline" size={18} color={colors.accent} />
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Dropoff destination</Text>
+      </View>
       <View style={styles.placeSearchDropoff}>
         <LocationSearchBar
           placeholder="Search dorms or apartments"
@@ -1862,7 +1871,10 @@ export default function RequesterScreen() {
         />
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Name on your restaurant order</Text>
+      <View style={styles.sectionLabelRow}>
+        <Ionicons name="person-outline" size={18} color={colors.accent} />
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Name on your restaurant order</Text>
+      </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
           value={pickupName}
@@ -1874,7 +1886,7 @@ export default function RequesterScreen() {
           maxLength={80}
           style={[
             styles.nameInput,
-            { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
+            { color: colors.text, backgroundColor: colors.accentSoft, borderColor: colors.border },
           ]}
         />
         <Text style={[styles.hint, { color: colors.hint }]}>
@@ -1882,7 +1894,10 @@ export default function RequesterScreen() {
         </Text>
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Drop-off instructions (optional)</Text>
+      <View style={styles.sectionLabelRow}>
+        <Ionicons name="chatbox-ellipses-outline" size={18} color={colors.accent} />
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Drop-off instructions (optional)</Text>
+      </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
           value={dropoffInstructions}
@@ -1895,12 +1910,15 @@ export default function RequesterScreen() {
           multiline
           style={[
             styles.instructionsInput,
-            { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
+            { color: colors.text, backgroundColor: colors.accentSoft, borderColor: colors.border },
           ]}
         />
       </View>
 
-      <Text style={[styles.sectionLabel, { color: colors.text }]}>Order screenshot</Text>
+      <View style={styles.sectionLabelRow}>
+        <Ionicons name="image-outline" size={18} color={colors.accent} />
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Order screenshot</Text>
+      </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <Text style={[styles.hint, { color: colors.hint, marginBottom: 12 }]}>
           Required. Show your restaurant confirmation so the Hopper can claim the right bag.
@@ -1933,15 +1951,15 @@ export default function RequesterScreen() {
             activeOpacity={0.85}
             style={[
               styles.receiptUploadBtn,
-              { borderColor: colors.border, backgroundColor: colors.inputBg },
+              { borderColor: colors.border, backgroundColor: colors.accentSoft },
             ]}
           >
             {uploadingReceipt || isPickerLoading ? (
               <ActivityIndicator color={colors.text} />
             ) : (
               <>
-                <Ionicons name="image-outline" size={22} color={colors.text} />
-                <Text style={[styles.receiptUploadText, { color: colors.text }]}>
+                <Ionicons name="image-outline" size={22} color={colors.accentText} />
+                <Text style={[styles.receiptUploadText, { color: colors.accentText }]}>
                   Choose screenshot
                 </Text>
               </>
@@ -1951,7 +1969,10 @@ export default function RequesterScreen() {
       </View>
 
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-        <Text style={[styles.sectionLabel, { color: colors.text }]}>Price preview</Text>
+        <View style={styles.sectionLabelRow}>
+          <Ionicons name="receipt-outline" size={18} color={colors.accent} />
+          <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Price preview</Text>
+        </View>
         <View style={styles.priceRow}>
           <Text style={[styles.priceLabel, { color: colors.muted }]}>Delivery fee</Text>
           <Text style={[styles.priceValue, { color: colors.text }]}>
@@ -2176,6 +2197,18 @@ const styles = StyleSheet.create({
     letterSpacing: -0.3,
     color: '#111827',
     marginBottom: 12,
+  },
+  sectionLabelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 12,
+  },
+  sectionLabelInline: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    color: '#111827',
   },
   recentRow: {
     gap: 10,
