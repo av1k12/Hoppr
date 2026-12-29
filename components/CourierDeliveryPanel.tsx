@@ -45,6 +45,10 @@ export type CourierDeliveryPanelProps = {
   onReleaseOrder: () => void;
   /** Walker exit: 'restaurant_problem' (matched) or 'cant_complete' (picked_up/arrived). */
   onFailDelivery: (kind: 'cant_complete' | 'restaurant_problem') => void;
+  /** Sweeper sent the "Are you still there?" check-in; show the banner. */
+  checkinPending?: boolean;
+  /** Walker taps "I'm here" on the check-in banner. */
+  onAnswerCheckin?: () => void;
   onCapturePhoto: () => void;
   onConfirmPickup: () => void;
   onArriveAtDorm: () => void;
@@ -81,6 +85,8 @@ export default function CourierDeliveryPanel({
   onOpenChat,
   onReleaseOrder,
   onFailDelivery,
+  checkinPending = false,
+  onAnswerCheckin,
   onCapturePhoto,
   onConfirmPickup,
   onArriveAtDorm,
@@ -123,6 +129,25 @@ export default function CourierDeliveryPanel({
             <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
           </View>
         </View>
+
+        {checkinPending && onAnswerCheckin ? (
+          <View style={[styles.checkinBanner, { backgroundColor: colors.warningSoft, borderColor: colors.warning }]}>
+            <Text style={[styles.checkinTitle, { color: colors.text }]}>Are you still there?</Text>
+            <Text style={[styles.checkinText, { color: colors.muted }]}>
+              Tap I&apos;m here within 5 minutes or this order goes back to the match pool.
+            </Text>
+            <TouchableOpacity
+              onPress={onAnswerCheckin}
+              disabled={updatingOrder || !isConnected}
+              activeOpacity={0.85}
+              style={[styles.checkinButton, { backgroundColor: colors.buttonBg }]}
+            >
+              <Text style={[styles.checkinButtonText, { color: colors.buttonText }]}>
+                I&apos;m here — keep the order
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {sheet ? null : map}
 
@@ -498,6 +523,32 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     gap: 12,
     marginBottom: 18,
+  },
+  checkinBanner: {
+    borderWidth: 1,
+    borderRadius: 16,
+    padding: 14,
+    gap: 6,
+    marginBottom: 14,
+  },
+  checkinTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  checkinText: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  checkinButton: {
+    marginTop: 6,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
+  checkinButtonText: {
+    fontSize: 15,
+    fontWeight: '800',
   },
   topCopy: {
     flex: 1,

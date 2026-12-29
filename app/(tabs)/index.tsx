@@ -1028,6 +1028,28 @@ export default function WalkerScreen() {
     }
   }
 
+  async function handleAnswerCheckin() {
+    if (!activeDelivery || activeDelivery.order.status !== 'matched') return;
+    if (!activeDelivery.order.matched_checkin_sent_at) return;
+
+    const orderId = activeDelivery.order.id;
+    setUpdatingOrder(true);
+    try {
+      const { error } = await supabase.functions.invoke('answer-matched-checkin', {
+        body: { order_id: orderId },
+      });
+      if (error) {
+        const serverMessage = await edgeFunctionErrorMessage(error);
+        throw new Error(serverMessage ?? 'Failed to answer the check-in.');
+      }
+    } catch (err: any) {
+      Alert.alert('Error', err?.message ?? 'Failed to answer the check-in.');
+    } finally {
+      setUpdatingOrder(false);
+      await fetchActiveDelivery({ silent: true });
+    }
+  }
+
   async function handleFailDelivery(kind: 'cant_complete' | 'restaurant_problem') {
     if (!activeDelivery || updatingOrder) return;
     const orderId = activeDelivery.order.id;
@@ -1564,6 +1586,11 @@ export default function WalkerScreen() {
             onOpenChat={openChat}
             onReleaseOrder={handleReleaseOrder}
             onFailDelivery={handleFailDelivery}
+            checkinPending={
+              activeDelivery.order.status === 'matched' &&
+              Boolean(activeDelivery.order.matched_checkin_sent_at)
+            }
+            onAnswerCheckin={handleAnswerCheckin}
             onCapturePhoto={captureOrderPhoto}
             onConfirmPickup={handleConfirmPickup}
             onArriveAtDorm={handleArriveAtDorm}
