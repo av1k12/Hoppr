@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ThemeColors } from '@/constants/Colors';
 import type { EligibleOrderRow } from '@/lib/matchingSelection';
-import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from '@/components/AppText';
 
 type EligibleOrdersListProps = {
@@ -37,6 +37,21 @@ export default function EligibleOrdersList({
     <View style={styles.container}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: colors.text }]}>Orders near your route</Text>
+        <TouchableOpacity
+          onPress={() =>
+            Alert.alert(
+              'How orders show up',
+              "Drops near this dorm show up below, closest first. Tap one to claim it. New drops show up here as they're placed."
+            )
+          }
+          activeOpacity={0.7}
+          style={styles.infoButton}
+          accessibilityRole="button"
+          accessibilityLabel="How orders show up"
+          hitSlop={8}
+        >
+          <Ionicons name="information-circle-outline" size={20} color={colors.hint} />
+        </TouchableOpacity>
         {orders.length > 0 ? (
           <View style={[styles.countPill, { backgroundColor: colors.accentSoft }]}>
             <Text style={[styles.countText, { color: colors.accentText }]}>{orders.length}</Text>
@@ -47,10 +62,7 @@ export default function EligibleOrdersList({
       {loading && orders.length === 0 ? (
         <ActivityIndicator color={colors.accent} style={styles.loader} />
       ) : orders.length === 0 ? (
-        <Text style={[styles.empty, { color: colors.hint }]}>
-          No orders near your route right now. New drops will show up here as they&apos;re
-          placed.
-        </Text>
+        <Text style={[styles.empty, { color: colors.hint }]}>No orders yet</Text>
       ) : (
         orders.map((row) => {
           const claiming = claimingOrderId === row.order.id;
@@ -139,6 +151,12 @@ const styles = StyleSheet.create({
   countText: {
     fontSize: 13,
     fontWeight: '800',
+  },
+  infoButton: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   loader: {
     marginVertical: 16,

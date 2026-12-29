@@ -61,9 +61,6 @@ export default function ActiveRouteSheet({
         <View>
           <Text style={styles.title}>Waiting for Orders</Text>
           <Text style={styles.heading}>Heading to {destinationName}</Text>
-          <Text style={styles.copy}>
-            Drops near this dorm show up below, closest first. Tap one to claim it.
-          </Text>
           <View style={styles.timerRow}>
             <Ionicons name="time-outline" size={14} color="#9CA3AF" />
             <Text style={styles.timer}>{remainingLabel} remaining</Text>
@@ -124,12 +121,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: -0.2,
     color: '#111827',
-  },
-  copy: {
-    marginTop: 8,
-    fontSize: 13,
-    lineHeight: 18,
-    color: '#9CA3AF',
   },
   timerRow: {
     flexDirection: 'row',
