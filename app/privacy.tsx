@@ -35,7 +35,7 @@ const SECTIONS: LegalSectionData[] = [
   },
   {
     heading: 'Deleting your data',
-    body: 'You can ask us to delete your account and your data at any time. Contact support from your profile (Help & Support) or text or call 513-331-4504, and we will delete your account, order history, and photos. Some records may be kept briefly where the law or payment rules require it — for example, payment records held by Stripe.',
+    body: 'Delete your account any time from your profile: scroll to the bottom and tap Delete Account. That permanently deletes your profile, name and email, campus verification, and the chat messages you sent, and cancels any unpaid orders. Order records are kept for the other person without your name, and payment records may be kept briefly where the law or payment rules require it — for example, payment records held by Stripe. Paid orders are not refunded by deleting your account; cancel an active paid order first if you want a refund. If you need help, contact support from your profile (Help & Support) or text or call 513-331-4504.',
   },
   {
     heading: 'Children',
@@ -52,7 +52,7 @@ export default function PrivacyScreen() {
     <LegalScreen
       title="Privacy Policy"
       intro="This policy explains what Hoppr collects, why, and what we never do with it. Short version: we collect what we need to run deliveries, we don\u2019t sell your data, and there are no ads."
-      updated="December 23, 2026"
+      updated="December 29, 2026"
       sections={SECTIONS}
     />
   );

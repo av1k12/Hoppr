@@ -150,11 +150,13 @@ function toFormBody(params: Record<string, string | undefined>): string {
  * Call the Stripe API. `params` are sent as application/x-www-form-urlencoded,
  * which is how Stripe expects nested fields (e.g. 'metadata[order_id]').
  * Pass an Idempotency-Key for create calls so client retries cannot double-charge.
+ * DELETE is used by delete-account to deactivate a Connect account; it
+ * sends no body.
  */
 export async function stripeRequest(
   secretKey: string,
   path: string,
-  method: 'GET' | 'POST',
+  method: 'GET' | 'POST' | 'DELETE',
   params: Record<string, string | undefined> = {},
   idempotencyKey?: string,
 ): Promise<StripeResult> {

@@ -16,6 +16,7 @@ import {
   type DiagnosticReport,
 } from '@/lib/healthCheck';
 import { reportError } from '@/lib/logger';
+import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
 import { formatRatingSummary } from '@/lib/walkerRatings';
 import { resetDevData, seedDemoScenario } from '@/lib/seedTestData';
 import { supabase } from '@/lib/supabase';
@@ -114,6 +115,7 @@ export default function ProfileScreen() {
   const [savingDorm, setSavingDorm] = useState(false);
   const [savingName, setSavingName] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [deletingAccount, setDeletingAccount] = useState(false);
   const [verificationVisible, setVerificationVisible] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [nameEditVisible, setNameEditVisible] = useState(false);
@@ -489,6 +491,42 @@ export default function ProfileScreen() {
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to sign out.');
       setSigningOut(false);
+    }
+  }
+
+  function handleDeleteAccount() {
+    Alert.alert(
+      'Delete your account?',
+      'This permanently deletes your profile, name and email, campus verification, and the chat messages you sent. Unpaid orders are cancelled. Paid orders are NOT refunded — cancel any active paid order first if you want a refund. Order records are kept for the other person without your name.',
+      [
+        { text: 'Keep my account', style: 'cancel' },
+        {
+          text: 'Delete account',
+          style: 'destructive',
+          onPress: () => void confirmDeleteAccount(),
+        },
+      ],
+    );
+  }
+
+  async function confirmDeleteAccount() {
+    if (deletingAccount) return;
+    setDeletingAccount(true);
+    try {
+      const { error } = await supabase.functions.invoke('delete-account', { body: {} });
+      if (error) {
+        const message = await edgeFunctionErrorMessage(error);
+        throw new Error(message || 'Could not delete your account.');
+      }
+      // The account is gone server-side; clear the local session no
+      // matter what the server says about the (now deleted) session,
+      // then land on the login screen.
+      await supabase.auth.signOut().catch(() => undefined);
+      await signOut().catch(() => undefined);
+      router.replace('/login');
+    } catch (err: any) {
+      Alert.alert('Error', err.message || 'Failed to delete your account.');
+      setDeletingAccount(false);
     }
   }
 
@@ -873,9 +911,18 @@ export default function ProfileScreen() {
               icon="log-out-outline"
               destructive
               showChevron={false}
-              showDivider={false}
-              disabled={signingOut}
+              disabled={signingOut || deletingAccount}
               onPress={handleSignOut}
+            />
+            <SettingsRow
+              colors={colors}
+              title={deletingAccount ? 'Deleting…' : 'Delete Account'}
+              icon="trash-outline"
+              destructive
+              showChevron={false}
+              showDivider={false}
+              disabled={deletingAccount || signingOut}
+              onPress={handleDeleteAccount}
             />
           </SettingsGroup>
 

@@ -176,3 +176,10 @@ export interface OrderReport {
   details?: string | null;
   created_at: string;
 }
+
+/** One user blocking another in chat (Apple Guideline 1.2). */
+export interface BlockedUser {
+  blocker_id: string;
+  blocked_id: string;
+  created_at: string;
+}

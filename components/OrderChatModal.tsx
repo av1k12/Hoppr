@@ -1,5 +1,10 @@
 import { supabase } from '@/lib/supabase';
 import { removeRealtimeChannel } from '@/lib/realtime';
+import {
+  filterVisibleMessages,
+  isUserBlocked,
+  otherPartyIdForOrder,
+} from '@/lib/chatBlocks';
 import { OrderMessage } from '@/types/database';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
@@ -51,6 +56,16 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
   const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
+  /** Ids I have blocked (RLS: only my own rows are readable). */
+  const [blockedIds, setBlockedIds] = useState<string[]>([]);
+  /** The other party in this order's chat, or null when there is none yet. */
+  const [otherPartyId, setOtherPartyId] = useState<string | null>(null);
+  const [blockBusy, setBlockBusy] = useState(false);
+
+  /** Messages I can see: the blocked user's lines are hidden from me. */
+  const visibleMessages = filterVisibleMessages(messages, blockedIds, userId);
+  /** Messaging is disabled while I have the other party blocked. */
+  const isBlocked = isUserBlocked(blockedIds, otherPartyId);
 
   const handleIncomingMessage = useCallback((payload: { new: OrderMessage }) => {
     const next = payload.new;
@@ -71,10 +86,36 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
     async function load() {
       setLoading(true);
       const { data: userData } = await supabase.auth.getUser();
+      const nextUserId = userData.user?.id ?? null;
       if (!cancelled) {
-        const nextUserId = userData.user?.id ?? null;
         userIdRef.current = nextUserId;
         setUserId(nextUserId);
+      }
+
+      // Who am I chatting with, and have I blocked them? Blocking needs
+      // the other party's id, which lives on the order, not the messages.
+      if (nextUserId) {
+        const { data: orderData } = await supabase
+          .from('orders')
+          .select('requester_id, walker_id')
+          .eq('id', orderId)
+          .maybeSingle();
+        if (!cancelled) {
+          setOtherPartyId(
+            otherPartyIdForOrder(
+              orderData as { requester_id: string; walker_id?: string | null } | null,
+              nextUserId,
+            ),
+          );
+        }
+        const { data: blockData } = await supabase
+          .from('blocked_users')
+          .select('blocked_id');
+        if (!cancelled) {
+          setBlockedIds(
+            ((blockData as { blocked_id: string }[] | null) ?? []).map((row) => row.blocked_id),
+          );
+        }
       }
 
       const { data, error } = await supabase
@@ -117,16 +158,20 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
   }, [visible, orderId, handleIncomingMessage]);
 
   useEffect(() => {
-    if (!visible || messages.length === 0) return;
+    if (!visible || visibleMessages.length === 0) return;
     const timer = setTimeout(() => {
       listRef.current?.scrollToEnd({ animated: true });
     }, 50);
     return () => clearTimeout(timer);
-  }, [messages, visible]);
+  }, [visibleMessages, visible]);
 
   async function handleSend(presetBody?: string) {
     const body = (presetBody ?? draft).trim();
     if (!body || !orderId || sending) return;
+    if (isBlocked) {
+      Alert.alert('Blocked', 'You blocked this user. Unblock them to message again.');
+      return;
+    }
 
     const { data: userData } = await supabase.auth.getUser();
     if (!userData?.user) {
@@ -159,9 +204,63 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
       }
     } catch (err: any) {
       setDraft(body);
-      Alert.alert('Chat', err.message || 'Failed to send message.');
+      // The server-side block check rejects the insert with a generic RLS
+      // error (the other party blocked me, which I cannot see client-side).
+      const message = String(err?.message ?? '');
+      Alert.alert(
+        'Chat',
+        message.includes('row-level security')
+          ? 'This conversation is blocked.'
+          : message || 'Failed to send message.',
+      );
     } finally {
       setSending(false);
+    }
+  }
+
+  function handleToggleBlock() {
+    if (!otherPartyId || blockBusy || !userId) return;
+    const blocked = isBlocked;
+    Alert.alert(
+      blocked ? 'Unblock this user?' : 'Block this user?',
+      blocked
+        ? 'You will see their messages again and be able to message each other.'
+        : 'You will no longer see their messages, and you will not be able to message each other.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: blocked ? 'Unblock' : 'Block',
+          style: blocked ? 'default' : 'destructive',
+          onPress: () => void confirmToggleBlock(blocked),
+        },
+      ],
+    );
+  }
+
+  async function confirmToggleBlock(currentlyBlocked: boolean) {
+    if (!otherPartyId || !userId) return;
+    setBlockBusy(true);
+    try {
+      if (currentlyBlocked) {
+        const { error } = await supabase
+          .from('blocked_users')
+          .delete()
+          .eq('blocker_id', userId)
+          .eq('blocked_id', otherPartyId);
+        if (error) throw error;
+        setBlockedIds((ids) => ids.filter((id) => id !== otherPartyId));
+      } else {
+        const { error } = await supabase
+          .from('blocked_users')
+          .insert({ blocker_id: userId, blocked_id: otherPartyId });
+        if (error) throw error;
+        setBlockedIds((ids) => [...ids, otherPartyId]);
+      }
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch (err: any) {
+      Alert.alert('Chat', err.message || 'Could not update block.');
+    } finally {
+      setBlockBusy(false);
     }
   }
 
@@ -185,6 +284,22 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
             <Text style={[styles.headerEyebrow, { color: colors.accent }]}>DELIVERY CHAT</Text>
             <Text style={[styles.headerTitle, { color: colors.text }]}>Messages</Text>
           </View>
+          {otherPartyId ? (
+            <TouchableOpacity
+              onPress={handleToggleBlock}
+              disabled={blockBusy}
+              hitSlop={12}
+              style={[styles.blockBtn, { backgroundColor: colors.inputBg }]}
+              accessibilityRole="button"
+              accessibilityLabel={isBlocked ? 'Unblock this user' : 'Block this user'}
+            >
+              <Ionicons
+                name="ban-outline"
+                size={20}
+                color={isBlocked ? '#EF4444' : colors.text}
+              />
+            </TouchableOpacity>
+          ) : null}
           <TouchableOpacity onPress={onClose} hitSlop={12} style={[styles.closeBtn, { backgroundColor: colors.inputBg }]}>
             <Ionicons name="close" size={20} color={colors.text} />
           </TouchableOpacity>
@@ -197,7 +312,7 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
         ) : (
           <FlatList
             ref={listRef}
-            data={messages}
+            data={visibleMessages}
             keyExtractor={(item) => item.id}
             contentContainerStyle={styles.list}
             keyboardShouldPersistTaps="handled"
@@ -231,12 +346,23 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
           />
         )}
 
+        {isBlocked ? (
+          <View style={[styles.blockedBanner, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+            <Text style={[styles.blockedBannerText, { color: colors.muted }]}>
+              You blocked this user. Their messages are hidden.
+            </Text>
+            <TouchableOpacity onPress={handleToggleBlock} disabled={blockBusy} activeOpacity={0.7}>
+              <Text style={[styles.blockedBannerAction, { color: colors.accent }]}>Unblock</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         <View style={[styles.quickReplies, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
           {QUICK_REPLIES.map((reply) => (
             <TouchableOpacity
               key={reply}
               onPress={() => void handleSend(reply)}
-              disabled={sending}
+              disabled={sending || isBlocked}
               activeOpacity={0.85}
               style={[styles.quickChip, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
             >
@@ -258,11 +384,11 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
           <TextInput
             value={draft}
             onChangeText={setDraft}
-            placeholder="Message…"
+            placeholder={isBlocked ? 'Unblock to message again' : 'Message…'}
             placeholderTextColor={colors.hint}
             multiline
             maxLength={500}
-            editable={!sending}
+            editable={!sending && !isBlocked}
             style={[
               styles.input,
               {
@@ -274,12 +400,12 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
           />
           <TouchableOpacity
             onPress={() => void handleSend()}
-            disabled={sending || draft.trim().length === 0}
+            disabled={sending || isBlocked || draft.trim().length === 0}
             activeOpacity={0.85}
             style={[
               styles.sendBtn,
               { backgroundColor: colors.buttonBg },
-              (sending || draft.trim().length === 0) && styles.sendDisabled,
+              (sending || isBlocked || draft.trim().length === 0) && styles.sendDisabled,
             ]}
           >
             {sending ? (
@@ -326,6 +452,32 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  blockBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 8,
+  },
+  blockedBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  blockedBannerText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  blockedBannerAction: {
+    fontSize: 14,
+    fontWeight: '700',
   },
   centered: {
     flex: 1,
