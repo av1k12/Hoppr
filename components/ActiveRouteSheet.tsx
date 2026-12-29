@@ -1,22 +1,37 @@
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
-import BottomSheet, { BottomSheetView } from '@gorhom/bottom-sheet';
+import type { ThemeColors } from '@/constants/Colors';
+import type { EligibleOrderRow } from '@/lib/matchingSelection';
+import EligibleOrdersList from '@/components/EligibleOrdersList';
+import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useRef } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 type ActiveRouteSheetProps = {
+  colors: ThemeColors;
   destinationName: string;
   remainingLabel: string;
+  orders: EligibleOrderRow[];
+  ordersLoading: boolean;
+  claimingOrderId: string | null;
+  onClaimOrder: (orderId: string) => void;
+  onHideOrder: (orderId: string) => void;
   onLeaveRoute: () => void;
 };
 
 export default function ActiveRouteSheet({
+  colors,
   destinationName,
   remainingLabel,
+  orders,
+  ordersLoading,
+  claimingOrderId,
+  onClaimOrder,
+  onHideOrder,
   onLeaveRoute,
 }: ActiveRouteSheetProps) {
   const sheetRef = useRef<BottomSheet>(null);
-  const snapPoints = useMemo(() => ['32%', '48%'], []);
+  const snapPoints = useMemo(() => ['32%', '55%', '85%'], []);
 
   return (
     <BottomSheet
@@ -29,16 +44,26 @@ export default function ActiveRouteSheet({
       backgroundStyle={styles.background}
       style={styles.sheet}
     >
-      <BottomSheetView style={styles.content}>
-        <Text style={styles.title}>Waiting for Orders</Text>
-        <Text style={styles.heading}>Heading to {destinationName}</Text>
-        <Text style={styles.copy}>
-          We’ll ping you with Accept / Decline if a drop is headed near this dorm.
-        </Text>
-        <View style={styles.timerRow}>
-          <Ionicons name="time-outline" size={14} color="#9CA3AF" />
-          <Text style={styles.timer}>{remainingLabel} remaining</Text>
+      <BottomSheetScrollView contentContainerStyle={styles.content}>
+        <View>
+          <Text style={styles.title}>Waiting for Orders</Text>
+          <Text style={styles.heading}>Heading to {destinationName}</Text>
+          <Text style={styles.copy}>
+            Drops near this dorm show up below, closest first. Tap one to claim it.
+          </Text>
+          <View style={styles.timerRow}>
+            <Ionicons name="time-outline" size={14} color="#9CA3AF" />
+            <Text style={styles.timer}>{remainingLabel} remaining</Text>
+          </View>
         </View>
+        <EligibleOrdersList
+          colors={colors}
+          orders={orders}
+          loading={ordersLoading}
+          claimingOrderId={claimingOrderId}
+          onClaim={onClaimOrder}
+          onHide={onHideOrder}
+        />
         <TouchableOpacity
           onPress={onLeaveRoute}
           activeOpacity={0.85}
@@ -48,7 +73,7 @@ export default function ActiveRouteSheet({
         >
           <Text style={styles.leaveButtonText}>Leave route</Text>
         </TouchableOpacity>
-      </BottomSheetView>
+      </BottomSheetScrollView>
     </BottomSheet>
   );
 }

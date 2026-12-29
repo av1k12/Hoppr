@@ -1,8 +1,14 @@
 import { supabase } from '@/lib/supabase';
-import { selectNextOrderForWalker } from '@/lib/matchingSelection';
+import { selectEligibleOrdersForWalker } from '@/lib/matchingSelection';
 import { Order } from '@/types/database';
 
-export async function findPendingOrderForDropoff(
+/**
+ * All pending orders within the walker's detour tolerance, filtered to
+ * what this walker may still be shown and capped at
+ * ELIGIBLE_ORDERS_LIMIT. The RPC returns oldest first; the caller sorts
+ * the enriched rows by detour before showing them.
+ */
+export async function findPendingOrdersForDropoff(
   destination: {
     nodeId?: string | null;
     latitude?: number | null;
@@ -11,7 +17,7 @@ export async function findPendingOrderForDropoff(
   detourToleranceMeters: number,
   excludeIds: string[] = [],
   walkerId?: string | null
-): Promise<Order | null> {
+): Promise<Order[]> {
   const { data, error } = await supabase.rpc('find_orders_within_detour', {
     p_destination_id: destination.nodeId ?? null,
     p_detour_meters: detourToleranceMeters,
@@ -22,9 +28,9 @@ export async function findPendingOrderForDropoff(
   if (error) throw error;
 
   // The RPC already returns only orders within the detour tolerance, in
-  // detour order. The client only filters out orders this walker may no
-  // longer be offered (see lib/matchingSelection.ts).
-  return selectNextOrderForWalker((data ?? []) as Order[], excludeIds, walkerId);
+  // created_at order. The client only filters out orders this walker may
+  // no longer be shown (see lib/matchingSelection.ts).
+  return selectEligibleOrdersForWalker((data ?? []) as Order[], excludeIds, walkerId);
 }
 
 export async function acceptPendingOrder(orderId: string, walkerId: string): Promise<Order | null> {

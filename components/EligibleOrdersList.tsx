@@ -1,0 +1,199 @@
+import { Ionicons } from '@expo/vector-icons';
+import type { ThemeColors } from '@/constants/Colors';
+import type { EligibleOrderRow } from '@/lib/matchingSelection';
+import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+
+type EligibleOrdersListProps = {
+  colors: ThemeColors;
+  orders: EligibleOrderRow[];
+  /** The order currently being claimed (accept RPC in flight). */
+  claimingOrderId: string | null;
+  /** True while the first refresh is still running. */
+  loading: boolean;
+  onClaim: (orderId: string) => void;
+  onHide: (orderId: string) => void;
+};
+
+function formatPayout(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
+function formatWaiting(minutes: number): string {
+  if (minutes <= 0) return 'just placed';
+  if (minutes === 1) return 'waiting 1 min';
+  return `waiting ${minutes} min`;
+}
+
+export default function EligibleOrdersList({
+  colors,
+  orders,
+  claimingOrderId,
+  loading,
+  onClaim,
+  onHide,
+}: EligibleOrdersListProps) {
+  return (
+    <View style={styles.container}>
+      <View style={styles.header}>
+        <Text style={[styles.title, { color: colors.text }]}>Orders near your route</Text>
+        {orders.length > 0 ? (
+          <View style={[styles.countPill, { backgroundColor: colors.accentSoft }]}>
+            <Text style={[styles.countText, { color: colors.accentText }]}>{orders.length}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      {loading && orders.length === 0 ? (
+        <ActivityIndicator color={colors.accent} style={styles.loader} />
+      ) : orders.length === 0 ? (
+        <Text style={[styles.empty, { color: colors.hint }]}>
+          No orders near your route right now. New drops will show up here as they&apos;re
+          placed.
+        </Text>
+      ) : (
+        orders.map((row) => {
+          const claiming = claimingOrderId === row.order.id;
+          return (
+            <TouchableOpacity
+              key={row.order.id}
+              onPress={() => onClaim(row.order.id)}
+              disabled={claiming || claimingOrderId !== null}
+              activeOpacity={0.85}
+              style={[
+                styles.row,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+              accessibilityRole="button"
+              accessibilityLabel={`Claim order from ${row.restaurantName} to ${row.dropoffName}`}
+            >
+              <View style={styles.rowCopy}>
+                <Text style={[styles.restaurant, { color: colors.text }]} numberOfLines={1}>
+                  {row.restaurantName}
+                </Text>
+                <Text style={[styles.dropoff, { color: colors.muted }]} numberOfLines={1}>
+                  to {row.dropoffName}
+                </Text>
+                <Text style={[styles.waiting, { color: colors.hint }]}>
+                  {formatWaiting(row.waitingMinutes)}
+                </Text>
+              </View>
+              <View style={styles.rowMeta}>
+                <Text style={[styles.payout, { color: colors.success }]}>
+                  {formatPayout(row.payoutCents)}
+                </Text>
+                {row.detourMeters !== null ? (
+                  <View style={[styles.detourPill, { backgroundColor: colors.accentSoft }]}>
+                    <Text style={[styles.detourText, { color: colors.accentText }]}>
+                      +{Math.round(row.detourMeters / 80)} min
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+              {claiming ? (
+                <ActivityIndicator color={colors.accent} style={styles.hideButton} />
+              ) : (
+                <TouchableOpacity
+                  onPress={() => onHide(row.order.id)}
+                  disabled={claimingOrderId !== null}
+                  activeOpacity={0.7}
+                  style={styles.hideButton}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Hide order from ${row.restaurantName}`}
+                  hitSlop={8}
+                >
+                  <Ionicons name="close" size={18} color={colors.hint} />
+                </TouchableOpacity>
+              )}
+            </TouchableOpacity>
+          );
+        })
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    marginTop: 18,
+    gap: 10,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  title: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  countPill: {
+    minWidth: 24,
+    height: 24,
+    borderRadius: 12,
+    paddingHorizontal: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  countText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  loader: {
+    marginVertical: 12,
+  },
+  empty: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 10,
+  },
+  rowCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  restaurant: {
+    fontSize: 15,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  dropoff: {
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  waiting: {
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  rowMeta: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  payout: {
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  detourPill: {
+    borderRadius: 999,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  detourText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  hideButton: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

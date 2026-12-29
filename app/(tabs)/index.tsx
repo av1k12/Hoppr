@@ -8,10 +8,12 @@ import { useOrdererLocationBias } from '@/hooks/useOrdererLocationBias';
 import { useRealtimeReconnect } from '@/hooks/useRealtimeReconnect';
 import { useWalkerLocationWatch } from '@/hooks/useWalkerLocationWatch';
 import { playAlertSound, playCompleteSound, playSuccessSound } from '@/lib/audio';
-import { LatLngPoint, toEwktPoint } from '@/lib/geo';
+import { LatLngPoint, parseGeoPoint, toEwktPoint } from '@/lib/geo';
+import { haversineMeters } from '@/lib/detour';
 import { reportError } from '@/lib/logger';
 import { resolveOrderPlaces } from '@/lib/orderPlace';
-import { acceptPendingOrder, findPendingOrderForDropoff } from '@/lib/matching';
+import { acceptPendingOrder, findPendingOrdersForDropoff } from '@/lib/matching';
+import { EligibleOrderRow, sortEligibleOrders } from '@/lib/matchingSelection';
 import { alertIfOffline } from '@/lib/network';
 import { notifyChatMessage, notifyRequesterOfRelease, notifyRequesterOfStatus, registerExpoPushToken } from '@/lib/orderNotifications';
 import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
@@ -70,17 +72,6 @@ type LiveWalk = {
 
 function normalizeTravelMode(value: unknown): HopTravelMode {
   return value === 'bicycling' ? 'bicycling' : 'walking';
-}
-
-type IncomingOffer = {
-  order: Order;
-  restaurantName: string;
-  dropoffName: string;
-  payoutCents: number;
-};
-
-function formatCents(cents: number) {
-  return `$${(cents / 100).toFixed(2)}`;
 }
 
 function offerPayoutCents(order: Order) {
@@ -176,11 +167,13 @@ export default function WalkerScreen() {
   const activeDeliveryIdRef = useRef<string | null>(null);
   const declinedOrderIdsRef = useRef<Set<string>>(new Set());
   const detourToleranceMetersRef = useRef(300);
-  const incomingOfferIdRef = useRef<string | null>(null);
+  const eligibleOrderIdsRef = useRef<Set<string>>(new Set());
   const trackingWalkIdRef = useRef<string | null>(null);
   const onlinePulse = useRef(new Animated.Value(1)).current;
-  const [incomingOffer, setIncomingOffer] = useState<IncomingOffer | null>(null);
-  const [respondingOffer, setRespondingOffer] = useState(false);
+  /** Eligible orders near the walker's route, closest detour first. */
+  const [eligibleOrders, setEligibleOrders] = useState<EligibleOrderRow[]>([]);
+  const [eligibleOrdersLoading, setEligibleOrdersLoading] = useState(false);
+  const [claimingOrderId, setClaimingOrderId] = useState<string | null>(null);
   const [arrivedAtDorm, setArrivedAtDorm] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const userId = useAppStore((state) => state.userId);
@@ -254,8 +247,8 @@ export default function WalkerScreen() {
   }, [activeDelivery?.order.id, activeDelivery?.order.status]);
 
   useEffect(() => {
-    incomingOfferIdRef.current = incomingOffer?.order.id ?? null;
-  }, [incomingOffer?.order.id]);
+    eligibleOrderIdsRef.current = new Set(eligibleOrders.map((row) => row.order.id));
+  }, [eligibleOrders]);
 
   useEffect(() => {
     detourToleranceMetersRef.current = liveWalk?.detourToleranceMeters ?? 300;
@@ -266,7 +259,7 @@ export default function WalkerScreen() {
     setActiveDelivery(null);
     setLiveWalk(null);
     setWalkRemainingMs(0);
-    setIncomingOffer(null);
+    setEligibleOrders([]);
     setDestination(null);
     declinedOrderIdsRef.current = new Set();
     setChatVisible(false);
@@ -399,40 +392,25 @@ export default function WalkerScreen() {
     };
   }, [liveWalk?.id, activeDelivery, onlinePulse]);
 
-  const presentIncomingOffer = useCallback(async (order: Order, announce: boolean) => {
-    if (declinedOrderIdsRef.current.has(order.id)) return;
-    if (incomingOfferIdRef.current && incomingOfferIdRef.current !== order.id) return;
-    if (order.status !== 'pending_match') return;
-
-    const delivery = await hydrateDelivery(order);
-    const offer: IncomingOffer = {
-      order,
-      restaurantName: delivery.pickupLocation,
-      dropoffName: delivery.dropoffDestination,
-      payoutCents: offerPayoutCents(order),
-    };
-
-    const isNew = incomingOfferIdRef.current !== order.id;
-    setIncomingOffer(offer);
-    if (announce && isNew) {
-      playAlertSound();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    }
-  }, []);
-
-  const loadIncomingOffer = useCallback(async () => {
+  // The walker's eligible-orders list: every pending order within the
+  // detour tolerance, closest detour first. No more one-at-a-time offer
+  // modals — at scale that spams the walker with a popup per order.
+  // Discovery polls the matching RPC (see the effect below for why it
+  // cannot subscribe to Realtime INSERTs on orders).
+  const loadEligibleOrders = useCallback(async () => {
     const walk = liveWalkRef.current;
     if (
       !walk ||
       activeDeliveryIdRef.current ||
       (walk.destinationLat == null && walk.destinationLng == null && !walk.destinationNodeId)
     ) {
-      setIncomingOffer(null);
+      setEligibleOrders([]);
       return;
     }
 
+    setEligibleOrdersLoading(true);
     try {
-      const order = await findPendingOrderForDropoff(
+      const orders = await findPendingOrdersForDropoff(
         {
           nodeId: walk.destinationNodeId,
           latitude: walk.destinationLat,
@@ -442,15 +420,48 @@ export default function WalkerScreen() {
         [...declinedOrderIdsRef.current],
         userId
       );
-      if (!order) {
-        setIncomingOffer(null);
+      if (orders.length === 0) {
+        setEligibleOrders([]);
         return;
       }
-      await presentIncomingOffer(order, true);
+      const destination = walkerDestinationPoint(walk);
+      const rows = await Promise.all(
+        orders.map(async (order) => {
+          const delivery = await hydrateDelivery(order);
+          const detourMeters =
+            destination && delivery.dropoffPoint
+              ? haversineMeters(destination, delivery.dropoffPoint)
+              : null;
+          return {
+            order,
+            restaurantName: delivery.pickupLocation,
+            dropoffName: delivery.dropoffDestination,
+            payoutCents: offerPayoutCents(order),
+            detourMeters,
+            waitingMinutes: Math.max(
+              0,
+              Math.floor((Date.now() - Date.parse(order.created_at)) / 60000)
+            ),
+          } satisfies EligibleOrderRow;
+        })
+      );
+      setEligibleOrders(sortEligibleOrders(rows));
     } catch (error: any) {
       reportError(error, { message: 'Failed to load pending dropoff orders' });
+    } finally {
+      setEligibleOrdersLoading(false);
     }
-  }, [presentIncomingOffer, userId]);
+  }, [nodes, userId]);
+
+  // The walker's destination as a point: live coordinates when the walk
+  // has them, otherwise the seeded campus node's location.
+  function walkerDestinationPoint(walk: LiveWalk): LatLngPoint | null {
+    if (walk.destinationLat != null && walk.destinationLng != null) {
+      return { latitude: walk.destinationLat, longitude: walk.destinationLng };
+    }
+    const node = nodes.find((n) => n.id === walk.destinationNodeId);
+    return node ? parseGeoPoint(node.location) : null;
+  }
 
   const releaseCancelledDelivery = useCallback(async () => {
     clearActiveDeliveryLocal();
@@ -470,8 +481,8 @@ export default function WalkerScreen() {
       }
     }
 
-    void loadIncomingOffer();
-  }, [clearActiveDeliveryLocal, loadIncomingOffer]);
+    void loadEligibleOrders();
+  }, [clearActiveDeliveryLocal, loadEligibleOrders]);
 
   const handleIncomingOrderUpdate = useCallback(
     async (payload: RealtimePostgresChangesPayload<Order>) => {
@@ -499,11 +510,10 @@ export default function WalkerScreen() {
 
       if (!assignedToMe) {
         if (
-          incomingOfferIdRef.current === next.id &&
+          eligibleOrderIdsRef.current.has(next.id) &&
           next.status !== 'pending_match'
         ) {
-          setIncomingOffer(null);
-          void loadIncomingOffer();
+          void loadEligibleOrders();
         }
         return;
       }
@@ -526,9 +536,9 @@ export default function WalkerScreen() {
 
       const delivery = await hydrateDelivery(next);
       setActiveDelivery(delivery);
-      setIncomingOffer(null);
+      setEligibleOrders((rows) => rows.filter((row) => row.order.id !== next.id));
     },
-    [clearActiveDeliveryLocal, loadIncomingOffer, releaseCancelledDelivery]
+    [clearActiveDeliveryLocal, loadEligibleOrders, releaseCancelledDelivery]
   );
 
   const openChat = useCallback(() => {
@@ -591,7 +601,7 @@ export default function WalkerScreen() {
       liveWalk?.destinationLng != null ||
       Boolean(liveWalk?.destinationNodeId);
     if (!liveWalk || !hasDestination || activeDelivery) {
-      setIncomingOffer(null);
+      setEligibleOrders([]);
       return;
     }
 
@@ -603,10 +613,10 @@ export default function WalkerScreen() {
     // without exposing pickup codes. Updates to the walker's own active
     // delivery still arrive over the walker-order-matches channel above,
     // because the walker is a party to those rows.
-    void loadIncomingOffer();
+    void loadEligibleOrders();
 
     const timer = setInterval(() => {
-      void loadIncomingOffer();
+      void loadEligibleOrders();
     }, 15000);
 
     return () => {
@@ -619,7 +629,7 @@ export default function WalkerScreen() {
     liveWalk?.destinationLng,
     liveWalk?.id,
     activeDelivery,
-    loadIncomingOffer,
+    loadEligibleOrders,
   ]);
 
   async function bootstrap() {
@@ -859,9 +869,9 @@ export default function WalkerScreen() {
     }
   }
 
-  async function handleAcceptOffer() {
+  async function handleClaimOrder(orderId: string) {
     if (alertIfOffline(isConnected)) return;
-    if (!incomingOffer) return;
+    if (claimingOrderId !== null) return;
 
     const { data: userData } = await supabase.auth.getUser();
     const walkerId = userData?.user?.id;
@@ -870,16 +880,16 @@ export default function WalkerScreen() {
       return;
     }
 
-    setRespondingOffer(true);
+    setClaimingOrderId(orderId);
     try {
-      const accepted = await acceptPendingOrder(incomingOffer.order.id, walkerId);
+      const accepted = await acceptPendingOrder(orderId, walkerId);
       if (!accepted) {
         Alert.alert(
           'Order taken',
-          'This drop was already accepted or cancelled. We’ll look for the next one.'
+          'This drop was already accepted or cancelled.'
         );
-        setIncomingOffer(null);
-        void loadIncomingOffer();
+        setEligibleOrders((rows) => rows.filter((row) => row.order.id !== orderId));
+        void loadEligibleOrders();
         return;
       }
 
@@ -890,7 +900,7 @@ export default function WalkerScreen() {
           .eq('id', liveWalk.id);
       }
 
-      setIncomingOffer(null);
+      setEligibleOrders([]);
       setPickupInput('');
       setCodeError(null);
       setPickupPhotoUri(null);
@@ -904,16 +914,14 @@ export default function WalkerScreen() {
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to accept this order.');
     } finally {
-      setRespondingOffer(false);
+      setClaimingOrderId(null);
     }
   }
 
-  function handleDeclineOffer() {
-    if (!incomingOffer) return;
-    declinedOrderIdsRef.current.add(incomingOffer.order.id);
-    setIncomingOffer(null);
+  function handleHideOrder(orderId: string) {
+    declinedOrderIdsRef.current.add(orderId);
+    setEligibleOrders((rows) => rows.filter((row) => row.order.id !== orderId));
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    void loadIncomingOffer();
   }
 
   async function expireLiveWalk(reason: 'timeout' | 'manual') {
@@ -933,7 +941,7 @@ export default function WalkerScreen() {
 
       setLiveWalk(null);
       setWalkRemainingMs(0);
-      setIncomingOffer(null);
+      setEligibleOrders([]);
 
       if (reason === 'timeout') {
         Alert.alert(
@@ -1445,72 +1453,6 @@ export default function WalkerScreen() {
     />
   );
 
-  const incomingOfferModal = (
-    <Modal
-      visible={incomingOffer !== null && !activeDelivery}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={handleDeclineOffer}
-    >
-      <View style={styles.modalOverlay}>
-        <View style={[styles.modalCard, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-          <Text style={[styles.modalTitle, { color: colors.text }]}>
-            Campus order on your route
-          </Text>
-          <View style={styles.matchDetails}>
-            <Text style={[styles.metaLabel, { color: colors.muted }]}>Pick up for</Text>
-            <Text style={[styles.metaValue, { color: colors.text }]}>
-              {incomingOffer ? orderPickupName(incomingOffer.order) : ''}
-            </Text>
-            <Text style={[styles.metaLabel, { color: colors.muted }]}>Restaurant</Text>
-            <Text style={[styles.metaValue, { color: colors.text }]}>
-              {incomingOffer?.restaurantName}
-            </Text>
-            <Text style={[styles.metaLabel, { color: colors.muted }]}>Dropoff</Text>
-            <Text style={[styles.metaValue, { color: colors.text }]}>
-              {incomingOffer?.dropoffName}
-            </Text>
-            <Text style={[styles.metaLabel, { color: colors.muted }]}>Payout</Text>
-            <Text style={[styles.metaValue, { color: colors.success }]}>
-              {incomingOffer ? formatCents(incomingOffer.payoutCents) : ''}
-            </Text>
-          </View>
-          <TouchableOpacity
-            onPress={handleAcceptOffer}
-            disabled={respondingOffer}
-            activeOpacity={0.85}
-            style={[
-              styles.button,
-              { backgroundColor: colors.buttonBg },
-              respondingOffer && styles.buttonDisabled,
-            ]}
-          >
-            {respondingOffer ? (
-              <ActivityIndicator color={colors.buttonText} />
-            ) : (
-              <Text style={[styles.buttonText, { color: colors.buttonText }]}>Accept Order</Text>
-            )}
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={handleDeclineOffer}
-            disabled={respondingOffer}
-            activeOpacity={0.85}
-            style={[
-              styles.secondaryButton,
-              styles.fullWidthButton,
-              styles.declineButton,
-              { borderColor: colors.border, backgroundColor: colors.inputBg },
-              respondingOffer && styles.buttonDisabled,
-            ]}
-          >
-            <Text style={[styles.secondaryButtonText, { color: colors.text }]}>Decline</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </Modal>
-  );
-
   if (loading) {
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
@@ -1522,7 +1464,6 @@ export default function WalkerScreen() {
         >
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loadingLabel, { color: colors.muted }]}>Finding campus routes…</Text>
-          {incomingOfferModal}
         </View>
       </SafeAreaView>
     );
@@ -1602,12 +1543,17 @@ export default function WalkerScreen() {
           />
         ) : (
           <ActiveRouteSheet
+            colors={colors}
             destinationName={onlineDestinationName}
             remainingLabel={formatCountdown(walkRemainingMs)}
+            orders={eligibleOrders}
+            ordersLoading={eligibleOrdersLoading}
+            claimingOrderId={claimingOrderId}
+            onClaimOrder={handleClaimOrder}
+            onHideOrder={handleHideOrder}
             onLeaveRoute={handleLeaveRoute}
           />
         )}
-        {incomingOfferModal}
         <SafetySheetModal
           visible={safetyVisible}
           role="courier"
@@ -1804,7 +1750,6 @@ export default function WalkerScreen() {
           </TouchableOpacity>
         </ScrollView>
 
-      {incomingOfferModal}
       <SafetySheetModal
         visible={safetyVisible}
         role="courier"
