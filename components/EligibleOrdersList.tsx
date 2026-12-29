@@ -1,7 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
 import type { ThemeColors } from '@/constants/Colors';
 import type { EligibleOrderRow } from '@/lib/matchingSelection';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '@/components/AppText';
 
 type EligibleOrdersListProps = {
   colors: ThemeColors;

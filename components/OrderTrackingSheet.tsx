@@ -17,15 +17,8 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Image,
-  Modal,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Image, Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '@/components/AppText';
 
 /** Handle is 24px. These stop at the timeline, then at the radar label. */
 const SEARCHING_SNAP_POINTS = [120, 292];

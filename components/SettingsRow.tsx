@@ -1,7 +1,8 @@
 import { ThemeColors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { ReactNode } from 'react';
-import { StyleSheet, Switch, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { Text } from '@/components/AppText';
 
 type SettingsRowProps = {
   colors: ThemeColors;

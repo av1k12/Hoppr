@@ -5,7 +5,8 @@ import EligibleOrdersList from '@/components/EligibleOrdersList';
 import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
 import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useRef } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { Text } from '@/components/AppText';
 
 type ActiveRouteSheetProps = {
   colors: ThemeColors;

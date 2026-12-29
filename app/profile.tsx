@@ -35,15 +35,17 @@ import {
   Pressable,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SUPPORT_PHONE_DISPLAY = '513-331-4504';
 const SUPPORT_SMS = 'sms:5133314504';
+
+/** Display names cap at 80 chars, matching the order pickup name field. */
+const DISPLAY_NAME_MAX_LENGTH = 80;
 
 /**
  * Where Stripe sends the walker after onboarding. This is the same https
@@ -284,7 +286,9 @@ export default function ProfileScreen() {
   }
 
   async function persistFullName(nextRaw: string) {
-    const next = nextRaw.trim();
+    // The iOS Alert.prompt has no maxLength, so a pasted 1,000-char name
+    // would otherwise save verbatim into profiles.full_name. Cap it here.
+    const next = nextRaw.trim().slice(0, DISPLAY_NAME_MAX_LENGTH);
     if (!next) {
       Alert.alert('Name required', 'Enter a display name to continue.');
       return;

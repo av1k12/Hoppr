@@ -2,10 +2,9 @@
  * Learn more about Light and Dark modes:
  * https://docs.expo.io/guides/color-schemes/
  */
+import { Text as DefaultText, type TextProps as DefaultTextProps } from './AppText';
 import {
-  Text as DefaultText,
   View as DefaultView,
-  type TextProps as DefaultTextProps,
   type ViewProps as DefaultViewProps,
 } from 'react-native';
 

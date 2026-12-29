@@ -26,6 +26,11 @@ import {
 import { resolveOrderPlaces } from '@/lib/orderPlace';
 import { alertIfOffline } from '@/lib/network';
 import {
+  UPLOAD_RETRY_ATTEMPTS,
+  isTransientNetworkError,
+  uploadRetryDelayMs,
+} from '@/lib/uploadRetry';
+import {
   configureOrderNotifications,
   ensureNotificationPermissions,
   notifyChatMessage,
@@ -72,11 +77,10 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
-  Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { Text, TextInput } from '@/components/AppText';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -970,22 +974,34 @@ export default function RequesterScreen() {
     let lastError: { message?: string } | null = null;
 
     for (const bucket of RECEIPT_PHOTO_BUCKETS) {
-      const { error: uploadError } = await supabase.storage.from(bucket).upload(path, fileBody, {
-        contentType: 'image/jpeg',
-        upsert: false,
-      });
+      // Transient failures (airplane mode mid-upload, dropped connection)
+      // retry the same bucket a few times before surfacing "Upload failed";
+      // a missing bucket still falls through to the next bucket immediately.
+      for (let attempt = 0; attempt < UPLOAD_RETRY_ATTEMPTS; attempt++) {
+        const { error: uploadError } = await supabase.storage.from(bucket).upload(path, fileBody, {
+          contentType: 'image/jpeg',
+          upsert: false,
+        });
 
-      if (!uploadError) {
-        const { data } = supabase.storage.from(bucket).getPublicUrl(path);
-        if (!data?.publicUrl) {
-          throw new Error('Could not retrieve the receipt photo URL.');
+        if (!uploadError) {
+          const { data } = supabase.storage.from(bucket).getPublicUrl(path);
+          if (!data?.publicUrl) {
+            throw new Error('Could not retrieve the receipt photo URL.');
+          }
+          return data.publicUrl;
         }
-        return data.publicUrl;
-      }
 
-      lastError = uploadError;
-      if (!isMissingBucketError(uploadError)) {
-        throw uploadError;
+        lastError = uploadError;
+        if (isMissingBucketError(uploadError)) break;
+        if (!isTransientNetworkError(uploadError)) throw uploadError;
+        if (attempt < UPLOAD_RETRY_ATTEMPTS - 1) {
+          await new Promise((resolve) => setTimeout(resolve, uploadRetryDelayMs(attempt)));
+        }
+      }
+      // Retries exhausted on a transient error: fail instead of trying the
+      // next bucket with the same broken connection.
+      if (lastError && !isMissingBucketError(lastError)) {
+        throw lastError;
       }
     }
 

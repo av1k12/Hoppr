@@ -6,7 +6,8 @@ import { LatLngPoint } from '@/lib/geo';
 import { OrderStatus } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import { memo } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { StyleSheet, TouchableOpacity, View, type ViewStyle } from 'react-native';
+import { Text } from '@/components/AppText';
 
 type BadgeTone = 'info' | 'warning' | 'success';
 

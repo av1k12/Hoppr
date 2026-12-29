@@ -3,7 +3,8 @@ import { LatLngPoint } from '@/lib/geo';
 import { OrderStatus } from '@/types/database';
 import { Ionicons } from '@expo/vector-icons';
 import { memo, useEffect, useMemo, useRef } from 'react';
-import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/AppText';
 import MapView, { Marker } from 'react-native-maps';
 
 /** Purdue campus — never leave MapView without a valid region. */

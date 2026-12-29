@@ -1,6 +1,7 @@
 import { ThemeColors } from '@/constants/Colors';
 import { useEffect, useRef } from 'react';
-import { Animated, StyleSheet, Text, View } from 'react-native';
+import { Animated, StyleSheet, View } from 'react-native';
+import { Text } from '@/components/AppText';
 
 export default function SearchingRadar({
   colors,

@@ -1,7 +1,8 @@
 import { supabase } from '@/lib/supabase';
 import { Order } from '@/types/database';
 import { useState } from 'react';
-import { ActivityIndicator, Alert, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, TouchableOpacity, View } from 'react-native';
+import { Text } from '@/components/AppText';
 import { theme } from '@/constants/Colors';
 import { useColorScheme } from '@/components/useColorScheme';
 

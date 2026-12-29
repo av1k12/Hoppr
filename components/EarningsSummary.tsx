@@ -1,7 +1,8 @@
 import { ThemeColors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { memo } from 'react';
-import { StyleSheet, Text, View, type ViewStyle } from 'react-native';
+import { StyleSheet, View, type ViewStyle } from 'react-native';
+import { Text } from '@/components/AppText';
 
 export const BASE_EARNING_CENTS = 249;
 
