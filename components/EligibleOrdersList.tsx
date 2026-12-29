@@ -115,8 +115,8 @@ export default function EligibleOrdersList({
 
 const styles = StyleSheet.create({
   container: {
-    marginTop: 18,
-    gap: 10,
+    marginTop: 16,
+    gap: 8,
   },
   header: {
     flexDirection: 'row',
@@ -124,7 +124,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
-    fontSize: 18,
+    fontSize: 17,
     fontWeight: '700',
     letterSpacing: -0.3,
   },
@@ -132,7 +132,7 @@ const styles = StyleSheet.create({
     minWidth: 24,
     height: 24,
     borderRadius: 12,
-    paddingHorizontal: 7,
+    paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -141,10 +141,10 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   loader: {
-    marginVertical: 12,
+    marginVertical: 16,
   },
   empty: {
-    fontSize: 14,
+    fontSize: 15,
     lineHeight: 20,
   },
   row: {
@@ -152,9 +152,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderWidth: 1,
     borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    gap: 8,
   },
   rowCopy: {
     flex: 1,
@@ -170,25 +170,26 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   waiting: {
-    fontSize: 12,
-    lineHeight: 16,
+    fontSize: 13,
+    lineHeight: 18,
   },
   rowMeta: {
     alignItems: 'flex-end',
-    gap: 4,
+    gap: 8,
   },
+  // The payout leads the row: it is the number a walker scans first.
   payout: {
-    fontSize: 15,
+    fontSize: 17,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   detourPill: {
     borderRadius: 999,
     paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 4,
   },
   detourText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   hideButton: {

@@ -2,9 +2,13 @@ import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import type { ThemeColors } from '@/constants/Colors';
 import type { EligibleOrderRow } from '@/lib/matchingSelection';
 import EligibleOrdersList from '@/components/EligibleOrdersList';
-import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import BottomSheet, {
+  type BottomSheetBackgroundProps,
+  BottomSheetScrollView,
+} from '@gorhom/bottom-sheet';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text } from '@/components/AppText';
 
@@ -34,6 +38,14 @@ export default function ActiveRouteSheet({
   const sheetRef = useRef<BottomSheet>(null);
   const snapPoints = useMemo(() => ['32%', '55%', '85%'], []);
 
+  // Layered glass: the sheet floats over the map instead of a solid slab.
+  const renderBackground = useCallback(
+    ({ style }: BottomSheetBackgroundProps) => (
+      <BlurView intensity={80} tint="light" style={[style, styles.background]} />
+    ),
+    [],
+  );
+
   return (
     <BottomSheet
       ref={sheetRef}
@@ -42,7 +54,7 @@ export default function ActiveRouteSheet({
       enablePanDownToClose={false}
       bottomInset={TAB_BAR_HEIGHT}
       handleIndicatorStyle={styles.handle}
-      backgroundStyle={styles.background}
+      backgroundComponent={renderBackground}
       style={styles.sheet}
     >
       <BottomSheetScrollView contentContainerStyle={styles.content}>
@@ -84,23 +96,24 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   background: {
-    backgroundColor: '#FFFFFF',
+    backgroundColor: 'rgba(255,255,255,0.65)',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    overflow: 'hidden',
   },
   handle: {
     backgroundColor: '#E5E7EB',
     width: 40,
-    height: 5,
+    height: 4,
   },
   content: {
-    paddingHorizontal: 20,
-    paddingTop: 4,
+    paddingHorizontal: 16,
+    paddingTop: 8,
     paddingBottom: 16,
   },
   title: {
     flexShrink: 1,
-    fontSize: 26,
+    fontSize: 24,
     fontWeight: '700',
     letterSpacing: -0.5,
     color: '#111827',
@@ -113,7 +126,7 @@ const styles = StyleSheet.create({
     color: '#111827',
   },
   copy: {
-    marginTop: 6,
+    marginTop: 8,
     fontSize: 13,
     lineHeight: 18,
     color: '#9CA3AF',
@@ -121,8 +134,8 @@ const styles = StyleSheet.create({
   timerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginTop: 10,
+    gap: 8,
+    marginTop: 8,
   },
   timer: {
     fontSize: 13,
@@ -141,7 +154,7 @@ const styles = StyleSheet.create({
   },
   leaveButtonText: {
     color: '#DC2626',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,
   },
