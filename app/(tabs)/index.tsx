@@ -1723,7 +1723,7 @@ export default function WalkerScreen() {
 
           <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
             <View style={styles.sliderHeader}>
-              <View>
+              <View style={styles.sliderHeaderText}>
                 <Text style={[styles.sectionLabel, { color: colors.text }]}>How far off your route will you go?</Text>
                 <Text style={[styles.hint, { color: colors.hint }]}>
                   The farther you’ll go, the more orders you’ll see.
@@ -1962,7 +1962,13 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
     marginBottom: 12,
   },
+  sliderHeaderText: {
+    flex: 1,
+    marginRight: 12,
+  },
   metricPill: {
+    flexShrink: 0,
+    alignSelf: 'flex-start',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
