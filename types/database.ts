@@ -120,6 +120,10 @@ export interface Order {
   unattended_dropoff?: boolean | null;
   receipt_photo_url?: string | null;
   matched_at?: string | null;
+  /** "Are you still there?" check-in sent by the sweeper (matched, 10+ min, no pickup). */
+  matched_checkin_sent_at?: string | null;
+  /** Last time the walker answered a matched check-in ("I'm here"). */
+  matched_checkin_answered_at?: string | null;
   /** Walker ids who released this order and should not be offered it again. */
   declined_by?: string[] | null;
   rating?: number | null;

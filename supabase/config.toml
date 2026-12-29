@@ -43,5 +43,8 @@ verify_jwt = true
 [functions.sweep-stale-orders]
 verify_jwt = false
 
+[functions.answer-matched-checkin]
+verify_jwt = true
+
 [functions.stripe-webhook]
 verify_jwt = false

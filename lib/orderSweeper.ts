@@ -7,8 +7,14 @@
  * - arrived, 5+ min with no handoff: nudge once — prompt the walker to
  *   leave-at-door / contact the requester, and tell the requester the
  *   walker is waiting. `arrived_nudge_sent_at` makes it once-only.
- * - matched, 10+ min with no pickup: auto-release to pending_match,
- *   record a no-show strike on the walker, notify the requester.
+ * - matched, 10+ min with no pickup: send the walker an "Are you still
+ *   there?" check-in (`matched_checkin_sent_at`). The walker has 5
+ *   minutes to tap "I'm here" in the app; answering clears the check-in
+ *   and records `matched_checkin_answered_at`, and the next check-in
+ *   comes 10 minutes after the answer. Only if the check-in goes
+ *   unanswered for 5 minutes does the order auto-release to
+ *   pending_match with a no-show strike on the walker, and the requester
+ *   is notified.
  * - picked_up / arrived, no walker location update for 5+ min: flag the
  *   order walker-offline (walker_offline_at) so the requester sees it and
  *   gets a cancel-WITH-refund offer (the stalled-walker exception in
@@ -24,8 +30,10 @@ import type { OrderStatus } from '../types/database.ts';
 
 /** Minutes a walker may wait at the dropoff before the nudge fires. */
 export const ARRIVED_NUDGE_AFTER_MINUTES = 5;
-/** Minutes a matched order may sit before the walker is no-showed. */
-export const MATCHED_NO_SHOW_AFTER_MINUTES = 10;
+/** Minutes a matched order may sit before the walker gets the check-in. */
+export const MATCHED_CHECKIN_AFTER_MINUTES = 10;
+/** Minutes a walker has to answer the check-in before auto-release. */
+export const MATCHED_CHECKIN_GRACE_MINUTES = 5;
 /** Minutes without a walker location update before the walker is stale. */
 export const WALKER_STALE_AFTER_MINUTES = 5;
 
@@ -48,16 +56,46 @@ export function shouldNudgeArrived(input: {
   );
 }
 
-/** (b) Whether a matched order is a no-show (auto-release + strike). */
-export function shouldNoShowMatched(input: {
+/**
+ * (b1) Whether a matched order is due its "Are you still there?"
+ * check-in: 10+ minutes since matched, no check-in outstanding, and
+ * no answer in the last 10 minutes (an answer restarts the clock).
+ */
+export function shouldSendMatchedCheckin(input: {
   orderStatus: OrderStatus;
   matchedAtMs: number | null;
+  checkinSentAtMs: number | null;
+  checkinAnsweredAtMs: number | null;
   nowMs: number;
 }): boolean {
   if (input.orderStatus !== 'matched') return false;
   if (input.matchedAtMs === null) return false;
+  if (input.checkinSentAtMs !== null) return false;
+  if (
+    input.checkinAnsweredAtMs !== null &&
+    minutesBetweenMs(input.checkinAnsweredAtMs, input.nowMs) < MATCHED_CHECKIN_AFTER_MINUTES
+  ) {
+    return false;
+  }
   return (
-    minutesBetweenMs(input.matchedAtMs, input.nowMs) >= MATCHED_NO_SHOW_AFTER_MINUTES
+    minutesBetweenMs(input.matchedAtMs, input.nowMs) >= MATCHED_CHECKIN_AFTER_MINUTES
+  );
+}
+
+/**
+ * (b2) Whether a matched order is a no-show (auto-release + strike):
+ * the check-in was sent and went unanswered for 5+ minutes. Answering
+ * clears the check-in, so an answered check-in can never release.
+ */
+export function shouldNoShowMatched(input: {
+  orderStatus: OrderStatus;
+  checkinSentAtMs: number | null;
+  nowMs: number;
+}): boolean {
+  if (input.orderStatus !== 'matched') return false;
+  if (input.checkinSentAtMs === null) return false;
+  return (
+    minutesBetweenMs(input.checkinSentAtMs, input.nowMs) >= MATCHED_CHECKIN_GRACE_MINUTES
   );
 }
 

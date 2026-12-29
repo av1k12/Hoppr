@@ -5,6 +5,7 @@ import {
   shouldFlagWalkerStale,
   shouldNoShowMatched,
   shouldNudgeArrived,
+  shouldSendMatchedCheckin,
 } from '../lib/orderSweeper.ts';
 
 const NOW = Date.parse('2026-12-23T21:00:00Z');
@@ -37,25 +38,64 @@ describe('sweeper: arrived nudge (5 min, once)', () => {
   });
 });
 
-describe('sweeper: matched no-show (10 min)', () => {
-  it('fires after 10 minutes matched with no pickup', () => {
+describe('sweeper: matched check-in (10 min, then 5 min to answer)', () => {
+  it('sends the check-in after 10 minutes matched with no pickup', () => {
     assert.equal(
-      shouldNoShowMatched({ orderStatus: 'matched', matchedAtMs: NOW - 11 * MIN, nowMs: NOW }),
+      shouldSendMatchedCheckin({
+        orderStatus: 'matched',
+        matchedAtMs: NOW - 11 * MIN,
+        checkinSentAtMs: null,
+        checkinAnsweredAtMs: null,
+        nowMs: NOW,
+      }),
       true
     );
   });
 
-  it('does not fire before 10 minutes, without matched_at, or off matched', () => {
+  it('does not send before 10 minutes, while one is outstanding, or after a recent answer', () => {
+    const base = {
+      orderStatus: 'matched' as const,
+      matchedAtMs: NOW - 11 * MIN,
+      checkinSentAtMs: null,
+      checkinAnsweredAtMs: null,
+      nowMs: NOW,
+    };
+    assert.equal(shouldSendMatchedCheckin({ ...base, matchedAtMs: NOW - 9 * MIN }), false);
+    assert.equal(shouldSendMatchedCheckin({ ...base, checkinSentAtMs: NOW - MIN }), false);
     assert.equal(
-      shouldNoShowMatched({ orderStatus: 'matched', matchedAtMs: NOW - 9 * MIN, nowMs: NOW }),
+      shouldSendMatchedCheckin({ ...base, checkinAnsweredAtMs: NOW - 9 * MIN }),
+      false
+    );
+    // An answer 10+ minutes ago restarts the clock: check-in is due again.
+    assert.equal(
+      shouldSendMatchedCheckin({ ...base, checkinAnsweredAtMs: NOW - 11 * MIN }),
+      true
+    );
+    assert.equal(shouldSendMatchedCheckin({ ...base, orderStatus: 'picked_up' }), false);
+    assert.equal(shouldSendMatchedCheckin({ ...base, matchedAtMs: null }), false);
+  });
+
+  it('releases only once the check-in has gone unanswered for 5 minutes', () => {
+    assert.equal(
+      shouldNoShowMatched({ orderStatus: 'matched', checkinSentAtMs: NOW - 6 * MIN, nowMs: NOW }),
+      true
+    );
+    // Check-in sent but still inside the 5-minute grace.
+    assert.equal(
+      shouldNoShowMatched({ orderStatus: 'matched', checkinSentAtMs: NOW - 4 * MIN, nowMs: NOW }),
+      false
+    );
+    // No check-in sent yet: never release, however long the match has sat.
+    assert.equal(
+      shouldNoShowMatched({ orderStatus: 'matched', checkinSentAtMs: null, nowMs: NOW }),
       false
     );
     assert.equal(
-      shouldNoShowMatched({ orderStatus: 'matched', matchedAtMs: null, nowMs: NOW }),
-      false
-    );
-    assert.equal(
-      shouldNoShowMatched({ orderStatus: 'pending_match', matchedAtMs: NOW - 60 * MIN, nowMs: NOW }),
+      shouldNoShowMatched({
+        orderStatus: 'picked_up',
+        checkinSentAtMs: NOW - 60 * MIN,
+        nowMs: NOW,
+      }),
       false
     );
   });
