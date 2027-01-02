@@ -11,6 +11,7 @@ import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useCallback, useMemo, useRef } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/AppText';
 
 type ActiveRouteSheetProps = {
@@ -37,6 +38,7 @@ export default function ActiveRouteSheet({
   onLeaveRoute,
 }: ActiveRouteSheetProps) {
   const sheetRef = useRef<BottomSheet>(null);
+  const insets = useSafeAreaInsets();
   const snapPoints = useMemo(() => ['32%', '55%', '85%'], []);
 
   // Layered glass: the sheet floats over the map instead of a solid slab.
@@ -54,7 +56,7 @@ export default function ActiveRouteSheet({
       snapPoints={snapPoints}
       animationConfigs={SHEET_SPRING}
       enablePanDownToClose={false}
-      bottomInset={TAB_BAR_HEIGHT}
+      bottomInset={TAB_BAR_HEIGHT + insets.bottom}
       handleIndicatorStyle={[styles.handle, { backgroundColor: colors.track }]}
       backgroundComponent={renderBackground}
       style={styles.sheet}

@@ -24,6 +24,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Image, Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Text } from '@/components/AppText';
 
 /** Handle is 24px. These stop at the timeline, then at the radar label. */
@@ -295,6 +296,7 @@ export default function OrderTrackingSheet({
   onConfirmDropoff,
 }: OrderTrackingSheetProps) {
   const sheetRef = useRef<BottomSheet>(null);
+  const insets = useSafeAreaInsets();
   const [isDropoffPhotoVisible, setIsDropoffPhotoVisible] = useState(false);
   const [compactHeight, setCompactHeight] = useState(0);
   const snapPoints = useMemo(() => {
@@ -342,7 +344,7 @@ export default function OrderTrackingSheet({
       snapPoints={snapPoints}
       animationConfigs={SHEET_SPRING}
       enablePanDownToClose={false}
-      bottomInset={TAB_BAR_HEIGHT}
+      bottomInset={TAB_BAR_HEIGHT + insets.bottom}
       handleIndicatorStyle={{ backgroundColor: colors.hint, width: 40 }}
       backgroundComponent={renderBackground}
       style={styles.sheet}

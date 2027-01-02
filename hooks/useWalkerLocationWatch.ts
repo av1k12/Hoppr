@@ -84,14 +84,15 @@ export function useWalkerLocationWatch({
 
       publishingRef.current = true;
       try {
-        const errorMessage = await publishLocation(
+        // A failed publish is transient — the watch fires again in a few
+        // seconds and retries. It must never pop an alert over whatever
+        // screen the walker is on (an aborted fetch surfaces as
+        // "fetch failed: cancelled" and is not something they can act on).
+        await publishLocation(
           walkIdRef.current,
           position.coords.longitude,
           position.coords.latitude
         );
-        if (errorMessage) {
-          reportError('Could not share your GPS with the requester: ' + errorMessage);
-        }
       } finally {
         publishingRef.current = false;
       }
@@ -151,14 +152,14 @@ export function useWalkerLocationWatch({
         longitude: initial.coords.longitude,
       });
       if (walkIdRef.current) {
-        const errorMessage = await publishLocation(
+        // Same as above: a failed publish retries on the next tick and
+        // never alerts. Only permission and a missing walk are reported,
+        // because those are things the walker can actually act on.
+        await publishLocation(
           walkIdRef.current,
           initial.coords.longitude,
           initial.coords.latitude
         );
-        if (errorMessage) {
-          reportError('Could not share your GPS with the requester: ' + errorMessage);
-        }
       }
 
       const subscription = await Location.watchPositionAsync(

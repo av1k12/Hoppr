@@ -4,6 +4,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Animated, {
   useAnimatedStyle,
   useSharedValue,
@@ -46,6 +47,7 @@ const PILL_HEIGHT = 52;
 export default function HopprTabBar({ state, descriptors, emitter, navigateToTab }: HopprTabBarProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
+  const insets = useSafeAreaInsets();
   const [layouts, setLayouts] = useState<Record<string, { x: number; width: number }>>({});
   const pillLeft = useSharedValue(0);
   const pillWidth = useSharedValue(0);
@@ -56,12 +58,12 @@ export default function HopprTabBar({ state, descriptors, emitter, navigateToTab
 
   // The highlight stretches toward the newly selected tab, then snaps in.
   // Both values ride the same overshooting spring, so the pill elongates
-  // mid-travel and settles on the tab. Inset 6pt so it reads as a chip,
-  // not a full-width block.
+  // mid-travel and settles on the tab. Inset 10pt so it reads as a chip,
+  // not a full-width block, and stays clear of the screen edges.
   useEffect(() => {
     if (!activeLayout) return;
-    pillLeft.value = withSpring(activeLayout.x + 6, TAB_HIGHLIGHT_SPRING);
-    pillWidth.value = withSpring(Math.max(0, activeLayout.width - 12), TAB_HIGHLIGHT_SPRING);
+    pillLeft.value = withSpring(activeLayout.x + 10, TAB_HIGHLIGHT_SPRING);
+    pillWidth.value = withSpring(Math.max(0, activeLayout.width - 20), TAB_HIGHLIGHT_SPRING);
     pillOpacity.value = withSpring(1, TAB_HIGHLIGHT_SPRING);
   }, [activeLayout, pillLeft, pillWidth, pillOpacity]);
 
@@ -72,7 +74,21 @@ export default function HopprTabBar({ state, descriptors, emitter, navigateToTab
   }));
 
   return (
-    <View style={[styles.bar, { backgroundColor: colors.tabBar, borderTopColor: colors.border }]}>
+    <View
+      style={[
+        styles.bar,
+        {
+          backgroundColor: colors.tabBar,
+          borderTopColor: colors.border,
+          // The bar is absolute over the screen, so it must carry the
+          // bottom safe-area inset itself — otherwise the home indicator
+          // eats the labels and the highlight pill. Screens and sheets
+          // reserve TAB_BAR_HEIGHT + insets.bottom for it.
+          height: TAB_BAR_HEIGHT + insets.bottom,
+          paddingBottom: 10 + insets.bottom,
+        },
+      ]}
+    >
       <Animated.View
         pointerEvents="none"
         style={[
@@ -136,9 +152,7 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     flexDirection: 'row',
-    height: TAB_BAR_HEIGHT,
     paddingTop: 8,
-    paddingBottom: 10,
     borderTopWidth: 1,
     elevation: 0,
     shadowOpacity: 0,

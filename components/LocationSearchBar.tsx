@@ -4,7 +4,7 @@ import { LatLngPoint } from '@/lib/geo';
 import { reportError } from '@/lib/logger';
 import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, Keyboard, StyleSheet, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Keyboard, ScrollView, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Text, TextInput } from '@/components/AppText';
 
 const AUTOCOMPLETE_URL = 'https://places.googleapis.com/v1/places:autocomplete';
@@ -34,6 +34,15 @@ type LocationSearchBarProps = {
    * student can still type freely after a prefill.
    */
   selectedLabel?: string | null;
+  /**
+   * How the suggestions list is shown. 'overlay' (default) floats the list
+   * over whatever sits below the field — right for the map screen. 'inline'
+   * renders it in the normal flow under the field, so it scrolls with the
+   * form and can never paint over the sticky footer. Use it on the Order
+   * form steps: the form ScrollView has overflow visible, so the absolute
+   * list used to escape it and land on top of Back/Continue.
+   */
+  dropdownMode?: 'overlay' | 'inline';
 };
 
 type PlaceSuggestion = {
@@ -84,6 +93,7 @@ export default function LocationSearchBar({
   onLocationSelect,
   biasCenter,
   selectedLabel,
+  dropdownMode = 'overlay',
 }: LocationSearchBarProps) {
   const colorScheme = useColorScheme() ?? 'light';
   const colors = theme[colorScheme];
@@ -245,6 +255,7 @@ export default function LocationSearchBar({
 
   const showEmptyState =
     open && !searching && searched && suggestions.length === 0 && query.trim().length >= 2;
+  const listStyle = dropdownMode === 'inline' ? styles.listInline : styles.list;
 
   return (
     <View style={styles.container}>
@@ -266,7 +277,7 @@ export default function LocationSearchBar({
         <ActivityIndicator color="#FF5A1F" style={styles.spinner} size="small" />
       ) : null}
       {showEmptyState ? (
-        <View style={styles.list}>
+        <View style={listStyle}>
           <View style={styles.row}>
             <Text style={[styles.rowTitle, { color: colors.text }]}>No places found</Text>
             <Text style={[styles.rowMeta, { color: colors.muted }]}>
@@ -275,7 +286,14 @@ export default function LocationSearchBar({
           </View>
         </View>
       ) : open && suggestions.length > 0 ? (
-        <View style={styles.list}>
+        // The rows scroll inside the bounded list (maxHeight 240) so a long
+        // result list stays reachable instead of painting past the box.
+        <ScrollView
+          style={listStyle}
+          nestedScrollEnabled
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
           {suggestions.map((item, index) => (
             <View key={item.placeId}>
               {index > 0 ? <View style={styles.separator} /> : null}
@@ -295,7 +313,7 @@ export default function LocationSearchBar({
               </TouchableOpacity>
             </View>
           ))}
-        </View>
+        </ScrollView>
       ) : null}
     </View>
   );
@@ -328,6 +346,19 @@ const styles = StyleSheet.create({
     right: 0,
     zIndex: 1000,
     elevation: 1000,
+    maxHeight: 240,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 12,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+  },
+  // Same card, in the normal flow under the field instead of floating over
+  // what follows it. Used on the Order form steps.
+  listInline: {
+    position: 'relative',
+    marginTop: 8,
     maxHeight: 240,
     backgroundColor: '#FFFFFF',
     borderRadius: 12,

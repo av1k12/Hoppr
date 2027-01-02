@@ -366,7 +366,7 @@ export default function SafetySheetModal({
         snapPoints={snapPoints}
         animationConfigs={SHEET_SPRING}
         enablePanDownToClose
-        bottomInset={TAB_BAR_HEIGHT}
+        bottomInset={TAB_BAR_HEIGHT + insets.bottom}
         keyboardBehavior="interactive"
         onClose={onClose}
         backdropComponent={renderBackdrop}

@@ -770,19 +770,19 @@ export default function ProfileScreen() {
                   styles.bentoTile,
                   styles.bentoTileWide,
                   {
-                    backgroundColor: colors.tileDark,
-                    borderColor: colors.tileDark,
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
                     shadowColor: colors.shadow,
                   },
                 ]}
               >
-                <Text style={[styles.bentoLabel, { color: 'rgba(255,255,255,0.7)' }]}>
+                <Text style={[styles.bentoLabel, { color: colors.muted }]}>
                   Total earned
                 </Text>
-                <Text style={[styles.bentoValue, { color: '#FFFFFF' }]}>
+                <Text style={[styles.bentoValue, { color: colors.text }]}>
                   {formatCents(totalEarnedCents)}
                 </Text>
-                <Text style={[styles.bentoSub, { color: 'rgba(255,255,255,0.7)' }]}>
+                <Text style={[styles.bentoSub, { color: colors.muted }]}>
                   Fees + tips
                 </Text>
               </View>
@@ -790,17 +790,17 @@ export default function ProfileScreen() {
                 style={[
                   styles.bentoTile,
                   {
-                    backgroundColor: colors.accent,
-                    borderColor: colors.accent,
-                    shadowColor: colors.shadowAccent,
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    shadowColor: colors.shadow,
                   },
                 ]}
               >
-                <Text style={[styles.bentoLabel, { color: 'rgba(255,255,255,0.85)' }]}>
+                <Text style={[styles.bentoLabel, { color: colors.muted }]}>
                   Deliveries
                 </Text>
-                <Text style={[styles.bentoValue, { color: '#FFFFFF' }]}>{deliveryCount}</Text>
-                <Text style={[styles.bentoSub, { color: 'rgba(255,255,255,0.85)' }]}>
+                <Text style={[styles.bentoValue, { color: colors.accent }]}>{deliveryCount}</Text>
+                <Text style={[styles.bentoSub, { color: colors.muted }]}>
                   Completed
                 </Text>
               </View>

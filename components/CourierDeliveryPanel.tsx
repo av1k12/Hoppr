@@ -418,7 +418,7 @@ export default function CourierDeliveryPanel({
         <BottomSheet
           index={0}
           snapPoints={snapPoints}
-          bottomInset={TAB_BAR_HEIGHT}
+          bottomInset={TAB_BAR_HEIGHT + insets.bottom}
           enablePanDownToClose={false}
           enableContentPanningGesture
           keyboardBehavior="interactive"

@@ -349,6 +349,9 @@ export default function RequesterScreen() {
    *  reached — earlier steps stay tappable in the progress bar. */
   const [orderStep, setOrderStep] = useState(1);
   const [visitedStep, setVisitedStep] = useState(1);
+  // Step 3 shows "Required" under a field only after the student tries to
+  // continue without it — the static "Required — ..." hints are gone.
+  const [showStep3Errors, setShowStep3Errors] = useState(false);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
   const acknowledgedDropoffIds = useRef<Set<string>>(new Set());
 
@@ -1497,11 +1500,19 @@ export default function RequesterScreen() {
     !loading &&
     isConnected;
   function goNextStep() {
+    // Step 3 validates on attempt instead of greying Continue out: tapping
+    // with the name or screenshot missing just flags the empty fields.
+    if (orderStep === 3 && !stepReady) {
+      setShowStep3Errors(true);
+      return;
+    }
+    setShowStep3Errors(false);
     const next = Math.min(ORDER_STEPS.length, orderStep + 1);
     setOrderStep(next);
     setVisitedStep((visited) => Math.max(visited, next));
   }
   function goBackStep() {
+    setShowStep3Errors(false);
     setOrderStep((step) => Math.max(1, step - 1));
   }
   function jumpToStep(step: number) {
@@ -1509,7 +1520,7 @@ export default function RequesterScreen() {
   }
   const contentStyle = [
     styles.content,
-    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
+    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT + insets.bottom },
   ];
   const refreshControl = (
     <RefreshControl
@@ -1532,7 +1543,7 @@ export default function RequesterScreen() {
         <View
           style={[
             styles.centered,
-            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT },
+            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT + insets.bottom },
           ]}
         >
           <ActivityIndicator size="large" color={colors.accent} />
@@ -1877,6 +1888,15 @@ export default function RequesterScreen() {
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
       <StatusBar style="dark" />
+      {/* Fixed header: it used to live inside the ScrollView, so scrolling
+          the form slid the title and avatar up under the status bar. It
+          stays pinned below the status bar now; only the steps scroll. */}
+      <View style={styles.pageHeader}>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+          Deliver to Your Dorm
+        </Text>
+        <ProfileHeaderButton />
+      </View>
       <KeyboardAvoidingView
         style={styles.keyboardView}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1890,12 +1910,6 @@ export default function RequesterScreen() {
         alwaysBounceVertical
         refreshControl={refreshControl}
       >
-        <View style={[styles.pageHeader, styles.orderFormHeader]}>
-          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-            Deliver to Your Dorm
-          </Text>
-          <ProfileHeaderButton />
-        </View>
         <View style={styles.stepHeader}>
           <Text style={[styles.stepEyebrow, { color: colors.accent }]}>
             STEP {orderStep} OF {ORDER_STEPS.length}
@@ -1956,9 +1970,6 @@ export default function RequesterScreen() {
                 <Text style={[styles.recentChipTitle, { color: colors.selectedText }]} numberOfLines={1}>
                   {recent.restaurantName}
                 </Text>
-                <Text style={[styles.recentChipMeta, { color: 'rgba(255,255,255,0.85)' }]} numberOfLines={1}>
-                  to {recent.dropoffName}
-                </Text>
               </TouchableOpacity>
             ))}
           </ScrollView>
@@ -1974,6 +1985,7 @@ export default function RequesterScreen() {
           onLocationSelect={setRestaurantPlace}
           biasCenter={effectiveBiasCenter}
           selectedLabel={restaurantPlace?.name ?? null}
+          dropdownMode="inline"
         />
       </View>
           </>
@@ -1990,6 +2002,7 @@ export default function RequesterScreen() {
           onLocationSelect={setDropoffPlace}
           biasCenter={effectiveBiasCenter}
           selectedLabel={dropoffPlace?.name ?? null}
+          dropdownMode="inline"
         />
       </View>
           </>
@@ -2014,9 +2027,9 @@ export default function RequesterScreen() {
             { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
           ]}
         />
-        <Text style={[styles.hint, { color: colors.hint }]}>
-          Required — your Hopper uses this name to claim the bag.
-        </Text>
+        {showStep3Errors && pickupName.trim().length === 0 ? (
+          <Text style={[styles.requiredText, { color: colors.error }]}>Required</Text>
+        ) : null}
       </View>
 
       <View style={styles.sectionLabelRow}>
@@ -2045,9 +2058,11 @@ export default function RequesterScreen() {
         <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Order screenshot</Text>
       </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
-        <Text style={[styles.hint, { color: colors.hint, marginBottom: 12 }]}>
-          Required — your Hopper uses this to claim the right bag.
-        </Text>
+        {showStep3Errors && !receiptPhotoUrl ? (
+          <Text style={[styles.requiredText, { color: colors.error, marginBottom: 12 }]}>
+            Required
+          </Text>
+        ) : null}
         {receiptPhotoUri ? (
           <View style={styles.receiptPreviewWrap}>
             <Image source={{ uri: receiptPhotoUri }} style={styles.receiptPreview} />
@@ -2076,15 +2091,15 @@ export default function RequesterScreen() {
             activeOpacity={0.85}
             style={[
               styles.receiptUploadBtn,
-              { borderColor: colors.selectedBg, backgroundColor: colors.selectedBg },
+              { borderColor: colors.border, backgroundColor: colors.inputBg },
             ]}
           >
             {uploadingReceipt || isPickerLoading ? (
               <ActivityIndicator color={colors.text} />
             ) : (
               <>
-                <Ionicons name="image-outline" size={22} color={colors.selectedText} />
-                <Text style={[styles.receiptUploadText, { color: colors.selectedText }]}>
+                <Ionicons name="image-outline" size={22} color={colors.text} />
+                <Text style={[styles.receiptUploadText, { color: colors.text }]}>
                   Choose screenshot
                 </Text>
               </>
@@ -2168,7 +2183,16 @@ export default function RequesterScreen() {
           </>
         ) : null}
     </ScrollView>
-      <View style={[styles.stepFooter, { backgroundColor: '#FFFFFF', borderTopColor: colors.border }]}>
+      <View
+        style={[
+          styles.stepFooter,
+          {
+            backgroundColor: '#FFFFFF',
+            borderTopColor: colors.border,
+            marginBottom: TAB_BAR_HEIGHT + insets.bottom,
+          },
+        ]}
+      >
         {orderStep === 4 && missingFields.length > 0 ? (
           <Text style={[styles.missingHint, { color: colors.muted }]}>
             Still needed: {missingFields.join(', ')}.
@@ -2183,18 +2207,16 @@ export default function RequesterScreen() {
             >
               <Text style={[styles.backButtonText, { color: colors.text }]}>Back</Text>
             </TouchableOpacity>
-          ) : (
-            <View style={styles.backButtonPlaceholder} />
-          )}
+          ) : null}
           {orderStep < ORDER_STEPS.length ? (
             <TouchableOpacity
               onPress={goNextStep}
-              disabled={!stepReady}
+              disabled={orderStep !== 3 && !stepReady}
               activeOpacity={0.85}
               style={[
                 styles.footerButton,
                 { backgroundColor: colors.buttonBg },
-                !stepReady && styles.buttonDisabled,
+                orderStep !== 3 && !stepReady && styles.buttonDisabled,
               ]}
             >
               <Text style={[styles.buttonText, { color: colors.buttonText }]}>Continue</Text>
@@ -2356,7 +2378,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 12,
     paddingBottom: 12,
-    marginBottom: TAB_BAR_HEIGHT,
+    // marginBottom is set inline where the footer renders: it must clear
+    // the tab bar (TAB_BAR_HEIGHT + the bottom safe-area inset).
   },
   stepFooterRow: {
     flexDirection: 'row',
@@ -2373,9 +2396,6 @@ const styles = StyleSheet.create({
   backButtonText: {
     fontSize: 16,
     fontWeight: '600',
-  },
-  backButtonPlaceholder: {
-    width: 88,
   },
   footerButton: {
     flex: 1,
@@ -2415,9 +2435,6 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
     gap: 12,
     backgroundColor: '#FFFFFF',
-  },
-  orderFormHeader: {
-    paddingHorizontal: 0,
   },
   screen: {
     flex: 1,
@@ -2495,7 +2512,11 @@ const styles = StyleSheet.create({
   },
   recentRow: {
     gap: 10,
-    paddingRight: 4,
+    // The trailing padding is what makes the row end cleanly: without it
+    // the last chip is sliced by the screen edge and reads as a bug. Sized
+    // so two chips fit fully and the next one peeks by about half — the
+    // peek is the "scroll for more" signal, not a cut-off card.
+    paddingRight: 20,
     marginBottom: 20,
   },
   recentChip: {
@@ -2503,8 +2524,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 14,
     paddingVertical: 12,
-    minWidth: 160,
-    maxWidth: 240,
+    minWidth: 148,
+    maxWidth: 200,
     gap: 2,
   },
   recentChipTitle: {
@@ -2512,13 +2533,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.2,
   },
-  recentChipMeta: {
-    fontSize: 13,
-  },
   missingHint: {
     fontSize: 13,
     textAlign: 'center',
     marginBottom: 10,
+  },
+  requiredText: {
+    fontSize: 13,
+    fontWeight: '600',
+    marginTop: 8,
   },
   list: {
     gap: 10,

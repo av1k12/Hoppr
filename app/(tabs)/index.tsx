@@ -1458,7 +1458,7 @@ export default function WalkerScreen() {
   const onlineDestinationName = liveWalk?.destinationName?.trim() || destinationNode?.name || 'campus';
   const contentStyle = [
     styles.content,
-    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
+    { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT + insets.bottom },
   ];
   const refreshControl = (
     <RefreshControl
@@ -1476,7 +1476,7 @@ export default function WalkerScreen() {
         <View
           style={[
             styles.centered,
-            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT },
+            { backgroundColor: colors.background, paddingBottom: TAB_BAR_HEIGHT + insets.bottom },
           ]}
         >
           <ActivityIndicator size="large" color={colors.accent} />
@@ -1490,7 +1490,7 @@ export default function WalkerScreen() {
     const phase = isMatched ? 'matched' : isArrived ? 'arrived' : isOnTheWay ? 'on_the_way' : 'arrived';
     return (
       <View style={[styles.onlineMapShell, { backgroundColor: colors.track }]}>
-        <StatusBar style="light" />
+        <StatusBar style="dark" />
         <MapViewContainer
           pickup={activeDelivery?.pickupPoint ?? null}
           dropoff={activeDelivery?.dropoffPoint ?? null}
