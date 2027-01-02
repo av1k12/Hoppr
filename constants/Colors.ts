@@ -1,3 +1,16 @@
+/**
+ * Hoppr visual direction (from the UI reels, Jan 2027): duotone + liquid
+ * glass. One brand orange (#FF5A1F) on white, near-black text, frosted glass
+ * only where it already exists (Deliver sheet, orders list, modals). No
+ * extra pastel tiles: green stays only where it carries meaning (the
+ * Verified checkmark). Pick one direction and commit — stop mixing looks.
+ *
+ * ONE CARD TREATMENT (use everywhere): radius `cardRadius`, borderWidth 1,
+ * borderColor `border`, background `#FFFFFF` (or `card` for a muted card),
+ * neutral shadow `shadow` at low opacity. Orange elements use the
+ * orange-tinted shadow `shadowAccent` instead. Inputs inside a card use the
+ * smaller `cardInnerRadius`.
+ */
 const hopper = {
   background: '#FFFFFF',
   card: '#F8F9FA',
@@ -26,6 +39,13 @@ const hopper = {
   tabBar: '#FFFFFF',
   tabInactive: '#9CA3AF',
   shadow: '#0F172A',
+  /** Orange-tinted shadow for orange elements (buttons, chips, pills). */
+  shadowAccent: '#FF5A1F',
+  /** Near-black, the dark half of the duotone palette. */
+  tileDark: '#111827',
+  /** The one card radius. Inputs nested inside a card use cardInnerRadius. */
+  cardRadius: 16,
+  cardInnerRadius: 10,
   tint: '#FF5A1F',
   tabIconDefault: '#9CA3AF',
   tabIconSelected: '#FF5A1F',
