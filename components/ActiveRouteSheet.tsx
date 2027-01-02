@@ -1,4 +1,5 @@
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
+import { SHEET_SPRING } from '@/constants/motion';
 import type { ThemeColors } from '@/constants/Colors';
 import type { EligibleOrderRow } from '@/lib/matchingSelection';
 import EligibleOrdersList from '@/components/EligibleOrdersList';
@@ -51,19 +52,20 @@ export default function ActiveRouteSheet({
       ref={sheetRef}
       index={1}
       snapPoints={snapPoints}
+      animationConfigs={SHEET_SPRING}
       enablePanDownToClose={false}
       bottomInset={TAB_BAR_HEIGHT}
-      handleIndicatorStyle={styles.handle}
+      handleIndicatorStyle={[styles.handle, { backgroundColor: colors.track }]}
       backgroundComponent={renderBackground}
       style={styles.sheet}
     >
       <BottomSheetScrollView contentContainerStyle={styles.content}>
         <View>
-          <Text style={styles.title}>Waiting for Orders</Text>
-          <Text style={styles.heading}>Heading to {destinationName}</Text>
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={1}>Waiting for Orders</Text>
+          <Text style={[styles.heading, { color: colors.text }]} numberOfLines={2}>Heading to {destinationName}</Text>
           <View style={styles.timerRow}>
-            <Ionicons name="time-outline" size={14} color="#9CA3AF" />
-            <Text style={styles.timer}>{remainingLabel} remaining</Text>
+            <Ionicons name="time-outline" size={14} color={colors.tabInactive} />
+            <Text style={[styles.timer, { color: colors.tabInactive }]}>{remainingLabel} remaining</Text>
           </View>
         </View>
         <EligibleOrdersList
@@ -77,11 +79,14 @@ export default function ActiveRouteSheet({
         <TouchableOpacity
           onPress={onLeaveRoute}
           activeOpacity={0.85}
-          style={styles.leaveButton}
+          style={[
+            styles.leaveButton,
+            { borderRadius: colors.cardRadius, backgroundColor: colors.errorSoft },
+          ]}
           accessibilityRole="button"
           accessibilityLabel="Leave route and go offline"
         >
-          <Text style={styles.leaveButtonText}>Leave route</Text>
+          <Text style={[styles.leaveButtonText, { color: colors.error }]}>Leave route</Text>
         </TouchableOpacity>
       </BottomSheetScrollView>
     </BottomSheet>
@@ -99,7 +104,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   handle: {
-    backgroundColor: '#E5E7EB',
     width: 40,
     height: 4,
   },
@@ -113,14 +117,12 @@ const styles = StyleSheet.create({
     fontSize: 24,
     fontWeight: '700',
     letterSpacing: -0.5,
-    color: '#111827',
   },
   heading: {
     marginTop: 8,
     fontSize: 17,
     fontWeight: '600',
     letterSpacing: -0.2,
-    color: '#111827',
   },
   timerRow: {
     flexDirection: 'row',
@@ -131,7 +133,6 @@ const styles = StyleSheet.create({
   timer: {
     fontSize: 13,
     fontWeight: '500',
-    color: '#9CA3AF',
     fontVariant: ['tabular-nums'],
   },
   leaveButton: {
@@ -139,12 +140,10 @@ const styles = StyleSheet.create({
     width: '100%',
     height: 56,
     borderRadius: 16,
-    backgroundColor: '#FEF2F2',
     alignItems: 'center',
     justifyContent: 'center',
   },
   leaveButtonText: {
-    color: '#DC2626',
     fontSize: 15,
     fontWeight: '600',
     letterSpacing: -0.2,

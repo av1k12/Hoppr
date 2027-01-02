@@ -193,7 +193,11 @@ function OrderTrackingMap({
       <View
         style={[
           fullscreen ? styles.fallbackFull : styles.fallback,
-          { backgroundColor: colors.inputBg, borderColor: colors.border },
+          {
+            backgroundColor: colors.inputBg,
+            borderColor: colors.border,
+            borderRadius: colors.cardRadius,
+          },
         ]}
       >
         <Ionicons name="map-outline" size={22} color={colors.muted} />
@@ -210,7 +214,7 @@ function OrderTrackingMap({
     <View
       style={[
         fullscreen ? styles.wrapFull : styles.wrap,
-        !fullscreen && { borderColor: colors.border },
+        !fullscreen && { borderColor: colors.border, borderRadius: colors.cardRadius },
         courierPins && !fullscreen && styles.calloutVisible,
       ]}
     >
@@ -249,7 +253,7 @@ function OrderTrackingMap({
                 coordinate={dropoff}
                 title="Dropoff destination"
                 description="Tap to get directions"
-                pinColor="#111827"
+                pinColor={colors.text}
                 onCalloutPress={() => openDirections(dropoff, travelMode)}
               />
             ) : null}
@@ -333,7 +337,7 @@ function LegendSwatch({
 const styles = StyleSheet.create({
   wrap: {
     marginTop: 16,
-    borderRadius: 14,
+    borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
   },
@@ -395,7 +399,7 @@ const styles = StyleSheet.create({
   fallback: {
     marginTop: 16,
     minHeight: 140,
-    borderRadius: 14,
+    borderRadius: 16,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

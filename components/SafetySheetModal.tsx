@@ -1,5 +1,6 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { SHEET_SPRING } from '@/constants/motion';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { playSuccessSound } from '@/lib/audio';
 import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
@@ -10,7 +11,9 @@ import BottomSheet, {
   BottomSheetScrollView,
   BottomSheetTextInput,
   type BottomSheetBackdropProps,
+  type BottomSheetBackgroundProps,
 } from '@gorhom/bottom-sheet';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -119,6 +122,14 @@ export default function SafetySheetModal({
   function requestClose() {
     bottomSheetRef.current?.close();
   }
+
+  // Frosted glass, same treatment as the Deliver route sheet.
+  const renderBackground = useCallback(
+    ({ style }: BottomSheetBackgroundProps) => (
+      <BlurView intensity={80} tint="light" style={[style, styles.background]} />
+    ),
+    [],
+  );
 
   const showLeaveAtDoor = isCourier && reason === ORDERER_UNRESPONSIVE;
 
@@ -353,17 +364,14 @@ export default function SafetySheetModal({
         ref={bottomSheetRef}
         index={0}
         snapPoints={snapPoints}
+        animationConfigs={SHEET_SPRING}
         enablePanDownToClose
         bottomInset={TAB_BAR_HEIGHT}
         keyboardBehavior="interactive"
         onClose={onClose}
         backdropComponent={renderBackdrop}
         handleIndicatorStyle={[styles.sheetHandle, { backgroundColor: colors.track }]}
-        backgroundStyle={{
-          backgroundColor: colors.card,
-          borderTopLeftRadius: 28,
-          borderTopRightRadius: 28,
-        }}
+        backgroundComponent={renderBackground}
       >
         <BottomSheetScrollView
           keyboardShouldPersistTaps="handled"
@@ -385,15 +393,15 @@ export default function SafetySheetModal({
                 color={isCourier ? '#FFFFFF' : colors.accent}
               />
             </View>
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>
-              {isCourier ? 'Safety & Dropoff Issues' : 'Help & Support'}
+            <Text style={[styles.sheetTitle, { color: colors.text }]} numberOfLines={2}>
+              {isCourier ? 'Safety' : 'Help'}
             </Text>
-            <TouchableOpacity onPress={requestClose} hitSlop={12}>
+            <TouchableOpacity onPress={requestClose} hitSlop={12} activeOpacity={0.7}>
               <Ionicons name="close" size={22} color={colors.muted} />
             </TouchableOpacity>
           </View>
             {isCourier ? (
-              <View style={styles.emergencyBanner}>
+              <View style={[styles.emergencyBanner, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
                 <Text style={[styles.emergencyLabel, { color: colors.error }]}>Emergency</Text>
                 <Text style={[styles.emergencyCopy, { color: colors.text }]}>
                   If you feel unsafe, leave the drop and call campus resources immediately.
@@ -402,7 +410,17 @@ export default function SafetySheetModal({
                   <TouchableOpacity
                     onPress={() => callNumber('911')}
                     activeOpacity={0.85}
-                    style={[styles.callButton, { backgroundColor: colors.error }]}
+                    style={[
+                      styles.callButton,
+                      {
+                        backgroundColor: colors.error,
+                        shadowColor: colors.error,
+                        shadowOpacity: 0.3,
+                        shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 3 },
+                        elevation: 3,
+                      },
+                    ]}
                   >
                     <Ionicons name="call" size={16} color="#FFFFFF" />
                     <Text style={styles.callButtonText}>911</Text>
@@ -410,7 +428,17 @@ export default function SafetySheetModal({
                   <TouchableOpacity
                     onPress={() => callNumber('7654948221')}
                     activeOpacity={0.85}
-                    style={[styles.callButton, { backgroundColor: colors.buttonBg }]}
+                    style={[
+                      styles.callButton,
+                      {
+                        backgroundColor: colors.buttonBg,
+                        shadowColor: colors.shadowAccent,
+                        shadowOpacity: 0.35,
+                        shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 3 },
+                        elevation: 3,
+                      },
+                    ]}
                   >
                     <Ionicons name="call-outline" size={16} color={colors.buttonText} />
                     <Text style={[styles.callButtonAltText, { color: colors.buttonText }]}>
@@ -421,16 +449,16 @@ export default function SafetySheetModal({
                 <TouchableOpacity
                   onPress={() => callNumber('7654947233')}
                   activeOpacity={0.85}
-                  style={styles.escortButton}
+                  style={[styles.escortButton, { borderColor: colors.border }]}
                 >
-                  <Ionicons name="walk-outline" size={16} color="#6B7280" />
-                  <Text style={styles.escortText}>Campus Escort Service</Text>
+                  <Ionicons name="walk-outline" size={16} color={colors.hint} />
+                  <Text style={[styles.escortText, { color: colors.hint }]}>Campus Escort</Text>
                 </TouchableOpacity>
               </View>
             ) : null}
 
             <Text style={[styles.sectionLabel, { color: colors.text }]}>
-              {isCourier ? 'Report a dropoff issue' : 'What went wrong?'}
+              {isCourier ? 'Report issue' : 'What happened?'}
             </Text>
             <View style={styles.reasonWrap}>
               {reasons.map((item) => {
@@ -446,13 +474,15 @@ export default function SafetySheetModal({
                     style={[
                       styles.reasonPill,
                       selected ? styles.reasonPillSelected : styles.reasonPillIdle,
-                      selected ? { backgroundColor: colors.selectedBg } : null,
+                      selected
+                        ? { backgroundColor: colors.selectedBg }
+                        : { backgroundColor: colors.inputBg, borderColor: colors.inputBg },
                     ]}
                   >
                     <Text
                       style={[
                         styles.reasonText,
-                        { color: selected ? colors.selectedText : '#374151' },
+                        { color: selected ? colors.selectedText : colors.muted },
                       ]}
                     >
                       {item}
@@ -463,8 +493,8 @@ export default function SafetySheetModal({
             </View>
 
             {showLeaveAtDoor ? (
-              <View style={styles.leaveAtDoorBox}>
-                <Text style={styles.leaveHint}>
+              <View style={[styles.leaveAtDoorBox, { backgroundColor: colors.card }]}>
+                <Text style={[styles.leaveHint, { color: colors.hint }]}>
                   If the orderer is not responding, photograph the food at the dorm entrance and
                   leave it there. Do not call the requester.
                 </Text>
@@ -474,7 +504,14 @@ export default function SafetySheetModal({
                   activeOpacity={0.85}
                   style={[
                     styles.submitButton,
-                    { backgroundColor: colors.buttonBg },
+                    {
+                      backgroundColor: colors.buttonBg,
+                      shadowColor: colors.shadowAccent,
+                      shadowOpacity: 0.35,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 3 },
+                      elevation: 3,
+                    },
                     leavingAtDoor && styles.buttonDisabled,
                   ]}
                 >
@@ -505,7 +542,17 @@ export default function SafetySheetModal({
                       });
                     }}
                     activeOpacity={0.85}
-                    style={[styles.submitButton, { backgroundColor: colors.buttonBg }]}
+                    style={[
+                      styles.submitButton,
+                      {
+                        backgroundColor: colors.buttonBg,
+                        shadowColor: colors.shadowAccent,
+                        shadowOpacity: 0.35,
+                        shadowRadius: 8,
+                        shadowOffset: { width: 0, height: 3 },
+                        elevation: 3,
+                      },
+                    ]}
                   >
                     <View style={styles.leaveRow}>
                       <Ionicons name="call-outline" size={18} color={colors.buttonText} />
@@ -544,7 +591,14 @@ export default function SafetySheetModal({
                   activeOpacity={0.85}
                   style={[
                     styles.submitButton,
-                    { backgroundColor: colors.buttonBg },
+                    {
+                      backgroundColor: colors.buttonBg,
+                      shadowColor: colors.shadowAccent,
+                      shadowOpacity: 0.35,
+                      shadowRadius: 8,
+                      shadowOffset: { width: 0, height: 3 },
+                      elevation: 3,
+                    },
                     submitting && styles.buttonDisabled,
                   ]}
                 >
@@ -561,13 +615,13 @@ export default function SafetySheetModal({
 
             {isCourier ? (
               <>
-                <Text style={[styles.sectionLabel, styles.remindersLabel, { color: '#6B7280' }]}>
+                <Text style={[styles.sectionLabel, styles.remindersLabel, { color: colors.hint }]}>
                   Safety reminders
                 </Text>
                 {SAFETY_REMINDERS.map((item) => (
                   <View key={item} style={styles.reminderRow}>
-                    <Text style={styles.reminderBullet}>{'\u2022'}</Text>
-                    <Text style={styles.reminderText}>{item}</Text>
+                    <Text style={[styles.reminderBullet, { color: colors.muted }]}>{'\u2022'}</Text>
+                    <Text style={[styles.reminderText, { color: colors.muted }]}>{item}</Text>
                   </View>
                 ))}
               </>
@@ -619,6 +673,12 @@ export function SafetyHeaderButton({
 }
 
 const styles = StyleSheet.create({
+  background: {
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    overflow: 'hidden',
+  },
   sheetHost: {
     position: 'absolute',
     top: 0,
@@ -670,9 +730,7 @@ const styles = StyleSheet.create({
     paddingBottom: 8,
   },
   emergencyBanner: {
-    backgroundColor: '#F4F4F5',
     borderWidth: 1,
-    borderColor: '#E5E7EB',
     borderRadius: 16,
     padding: 14,
     marginBottom: 20,
@@ -720,13 +778,11 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E5E7EB',
     backgroundColor: '#FFFFFF',
   },
   escortText: {
     fontSize: 13,
     fontWeight: '600',
-    color: '#6B7280',
   },
   sectionLabel: {
     fontSize: 16,
@@ -746,8 +802,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   reasonPillIdle: {
-    backgroundColor: '#F3F4F6',
-    borderColor: '#F3F4F6',
+    borderColor: 'transparent',
   },
   reasonPillSelected: {
     borderColor: 'transparent',
@@ -757,7 +812,6 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   leaveAtDoorBox: {
-    backgroundColor: '#FAFAFA',
     borderRadius: 16,
     padding: 14,
     marginBottom: 4,
@@ -766,7 +820,6 @@ const styles = StyleSheet.create({
   leaveHint: {
     fontSize: 14,
     lineHeight: 20,
-    color: '#6B7280',
     marginBottom: 0,
   },
   leaveRow: {
@@ -778,13 +831,14 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     letterSpacing: 0.4,
+    fontVariant: ['tabular-nums'],
     textAlign: 'center',
     marginBottom: 12,
   },
   details: {
     minHeight: 88,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 10,
     paddingHorizontal: 12,
     paddingTop: 10,
     paddingBottom: 10,
@@ -795,7 +849,7 @@ const styles = StyleSheet.create({
   },
   submitButton: {
     minHeight: 50,
-    borderRadius: 14,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -819,7 +873,6 @@ const styles = StyleSheet.create({
   },
   reminderBullet: {
     fontSize: 16,
-    color: '#3F3F46',
     marginRight: 8,
     lineHeight: 20,
   },
@@ -827,7 +880,6 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 13,
     lineHeight: 20,
-    color: '#4B5563',
   },
   safetyIcon: {
     width: 32,

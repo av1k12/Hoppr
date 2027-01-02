@@ -1,8 +1,14 @@
 import SearchingRadar from '@/components/SearchingRadar';
+import EnterFade from '@/components/EnterFade';
+import { SHEET_SPRING } from '@/constants/motion';
 import { ThemeColors } from '@/constants/Colors';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { OrderStatus } from '@/types/database';
-import BottomSheet, { BottomSheetScrollView } from '@gorhom/bottom-sheet';
+import BottomSheet, {
+  BottomSheetScrollView,
+  type BottomSheetBackgroundProps,
+} from '@gorhom/bottom-sheet';
+import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -33,7 +39,7 @@ function slideLimit(track: number) {
   return Math.max(0, track - SLIDE_THUMB - SLIDE_MARGIN * 2);
 }
 
-function SlideToConfirm({ onConfirm }: { onConfirm: () => void }) {
+function SlideToConfirm({ onConfirm, colors }: { onConfirm: () => void; colors: ThemeColors }) {
   const onConfirmRef = useRef(onConfirm);
   onConfirmRef.current = onConfirm;
   const fired = useRef(false);
@@ -141,16 +147,16 @@ function SlideToConfirm({ onConfirm }: { onConfirm: () => void }) {
       }}
     >
       <View
-        style={styles.slideTrack}
+        style={[styles.slideTrack, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
         onLayout={(event) => {
           trackWidth.value = event.nativeEvent.layout.width;
         }}
       >
         <Animated.View pointerEvents="none" style={[styles.slideFill, fillStyle]} />
-        <Animated.Text style={[styles.slideLabel, labelStyle]}>Slide to confirm pickup</Animated.Text>
+        <Animated.Text style={[styles.slideLabel, { color: colors.hint }, labelStyle]}>Slide to confirm pickup</Animated.Text>
       </View>
       <GestureDetector gesture={pan}>
-        <Animated.View style={[styles.slideThumb, thumbStyle]}>
+        <Animated.View style={[styles.slideThumb, { shadowColor: colors.shadow }, thumbStyle]}>
           <Animated.View style={iconStyle}>
             <Ionicons
               name={confirmed ? 'checkmark' : 'chevron-forward'}
@@ -196,12 +202,22 @@ function CompactProgress({ status, colors }: { status: OrderStatus; colors: Them
                 ]}
               />
               {index < TIMELINE_STEPS.length - 1 ? (
-                <View
-                  style={[
-                    styles.progressLine,
-                    { backgroundColor: index < activeIndex ? colors.accent : colors.track },
-                  ]}
-                />
+                <View style={[styles.progressLine, { backgroundColor: colors.track }]}>
+                  {/* Goal-gradient: the segment out of the current step is
+                      already half filled, so the bar never starts at zero. */}
+                  {index < activeIndex ? (
+                    <View
+                      style={[styles.progressLineFill, { backgroundColor: colors.accent }]}
+                    />
+                  ) : index === activeIndex ? (
+                    <View
+                      style={[
+                        styles.progressLineFill,
+                        { backgroundColor: colors.accent, width: '50%' },
+                      ]}
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
             <Text
@@ -310,22 +326,25 @@ export default function OrderTrackingSheet({
           ? `Delivering to ${dropoffName}`
           : `Heading to ${dropoffName}`;
 
+  // Frosted glass over the map, same treatment as the Deliver route sheet.
+  const renderBackground = useCallback(
+    ({ style }: BottomSheetBackgroundProps) => (
+      <BlurView intensity={80} tint="light" style={[style, styles.background]} />
+    ),
+    [],
+  );
+
   return (
     <>
     <BottomSheet
       ref={sheetRef}
       index={preferredIndex}
       snapPoints={snapPoints}
+      animationConfigs={SHEET_SPRING}
       enablePanDownToClose={false}
       bottomInset={TAB_BAR_HEIGHT}
       handleIndicatorStyle={{ backgroundColor: colors.hint, width: 40 }}
-      backgroundStyle={{
-        backgroundColor: colors.background,
-        borderTopLeftRadius: 24,
-        borderTopRightRadius: 24,
-        borderTopWidth: StyleSheet.hairlineWidth,
-        borderColor: colors.border,
-      }}
+      backgroundComponent={renderBackground}
       style={styles.sheet}
     >
       <BottomSheetScrollView
@@ -341,7 +360,7 @@ export default function OrderTrackingSheet({
                 }
           }
         >
-        <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
+        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{title}</Text>
         {unattendedDropoff || isPendingMatch ? null : (
           <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
         )}
@@ -367,16 +386,26 @@ export default function OrderTrackingSheet({
         ) : null}
 
         {unattendedDropoff ? (
-          <View style={styles.unattendedCard}>
-            <Text style={styles.unattendedTitle}>Your order was left at the door!</Text>
-            <Text style={styles.unattendedCopy}>
+          <View style={[styles.unattendedCard, { backgroundColor: colors.inputBg }]}>
+            <Text style={[styles.unattendedTitle, { color: colors.text }]}>Your order was left at the door!</Text>
+            <Text style={[styles.unattendedCopy, { color: colors.muted }]}>
               Your Hopper left the bag at the door. Please pick it up soon.
             </Text>
             {dropoffPhotoUrl ? (
               <TouchableOpacity
                 onPress={() => setIsDropoffPhotoVisible(true)}
                 activeOpacity={0.85}
-                style={[styles.photoButton, { backgroundColor: colors.buttonBg }]}
+                style={[
+                  styles.photoButton,
+                  {
+                    backgroundColor: colors.buttonBg,
+                    shadowColor: colors.shadowAccent,
+                    shadowOpacity: 0.35,
+                    shadowRadius: 8,
+                    shadowOffset: { width: 0, height: 3 },
+                    elevation: 3,
+                  },
+                ]}
               >
                 <Ionicons name="image-outline" size={16} color={colors.buttonText} />
                 <Text style={[styles.photoButtonText, { color: colors.buttonText }]}>
@@ -385,6 +414,7 @@ export default function OrderTrackingSheet({
               </TouchableOpacity>
             ) : null}
             <SlideToConfirm
+              colors={colors}
               onConfirm={() => {
                 setIsDropoffPhotoVisible(false);
                 onConfirmDropoff?.();
@@ -411,7 +441,18 @@ export default function OrderTrackingSheet({
                 onPress={onResetPin}
                 disabled={resettingPin}
                 activeOpacity={0.85}
-                style={[styles.photoButton, { backgroundColor: colors.buttonBg, marginTop: 8 }]}
+                style={[
+                  styles.photoButton,
+                  {
+                    backgroundColor: colors.buttonBg,
+                    marginTop: 8,
+                    shadowColor: colors.shadowAccent,
+                    shadowOpacity: 0.35,
+                    shadowRadius: 8,
+                    shadowOffset: { width: 0, height: 3 },
+                    elevation: 3,
+                  },
+                ]}
               >
                 <Text style={[styles.photoButtonText, { color: colors.buttonText }]}>
                   {resettingPin ? 'Resetting…' : 'Reset PIN'}
@@ -426,7 +467,7 @@ export default function OrderTrackingSheet({
           <View style={styles.summaryRow}>
             <Ionicons name="restaurant-outline" size={18} color={colors.muted} />
             <View style={styles.summaryCopy}>
-              <Text style={[styles.summaryValue, { color: colors.text }]}>{restaurantName}</Text>
+              <Text style={[styles.summaryValue, { color: colors.text }]} numberOfLines={2}>{restaurantName}</Text>
               <Text style={[styles.summaryMeta, { color: colors.muted }]}>
                 Pickup for {pickupName}
               </Text>
@@ -435,9 +476,9 @@ export default function OrderTrackingSheet({
           <View style={styles.summaryRow}>
             <Ionicons name="location-outline" size={18} color={colors.muted} />
             <View style={styles.summaryCopy}>
-              <Text style={[styles.summaryValue, { color: colors.text }]}>{dropoffName}</Text>
+              <Text style={[styles.summaryValue, { color: colors.text }]} numberOfLines={2}>{dropoffName}</Text>
               {dropoffEditable && onEditDropoff ? (
-                <TouchableOpacity onPress={onEditDropoff} activeOpacity={0.85}>
+                <TouchableOpacity onPress={onEditDropoff} activeOpacity={0.85} hitSlop={8}>
                   <Text style={[styles.summaryMeta, { color: colors.accent }]}>Change dropoff</Text>
                 </TouchableOpacity>
               ) : null}
@@ -485,23 +526,25 @@ export default function OrderTrackingSheet({
       visible={isDropoffPhotoVisible}
       onRequestClose={() => setIsDropoffPhotoVisible(false)}
     >
-      <View style={styles.photoModal}>
-        <TouchableOpacity
-          onPress={() => setIsDropoffPhotoVisible(false)}
-          style={styles.photoClose}
-          accessibilityRole="button"
-          accessibilityLabel="Close drop-off photo"
-        >
-          <Text style={styles.photoCloseText}>Close</Text>
-        </TouchableOpacity>
-        {dropoffPhotoUrl ? (
-          <Image
-            source={{ uri: dropoffPhotoUrl }}
-            style={styles.photoModalImage}
-            resizeMode="contain"
-          />
-        ) : null}
-      </View>
+      <EnterFade>
+        <View style={styles.photoModal}>
+          <TouchableOpacity
+            onPress={() => setIsDropoffPhotoVisible(false)}
+            style={styles.photoClose}
+            accessibilityRole="button"
+            accessibilityLabel="Close drop-off photo"
+          >
+            <Text style={styles.photoCloseText}>Close</Text>
+          </TouchableOpacity>
+          {dropoffPhotoUrl ? (
+            <Image
+              source={{ uri: dropoffPhotoUrl }}
+              style={styles.photoModalImage}
+              resizeMode="contain"
+            />
+          ) : null}
+        </View>
+      </EnterFade>
     </Modal>
     </>
   );
@@ -509,6 +552,12 @@ export default function OrderTrackingSheet({
 
 const styles = StyleSheet.create({
   sheet: {},
+  background: {
+    backgroundColor: 'rgba(255,255,255,0.7)',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    overflow: 'hidden',
+  },
   content: {
     paddingHorizontal: 20,
     paddingTop: 4,
@@ -553,10 +602,17 @@ const styles = StyleSheet.create({
     right: '-50%',
     height: 2,
     top: 6,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressLineFill: {
+    height: '100%',
+    width: '100%',
+    borderRadius: 999,
   },
   progressLabel: {
-    fontSize: 11,
-    lineHeight: 14,
+    fontSize: 12,
+    lineHeight: 15,
     textAlign: 'center',
   },
   progressLabelActive: {
@@ -593,7 +649,6 @@ const styles = StyleSheet.create({
   },
   unattendedCard: {
     marginTop: 14,
-    backgroundColor: '#F4F4F5',
     borderRadius: 16,
     padding: 20,
     gap: 10,
@@ -603,12 +658,10 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontWeight: '700',
     letterSpacing: -0.3,
-    color: '#111827',
   },
   unattendedCopy: {
     fontSize: 15,
     lineHeight: 21,
-    color: '#374151',
   },
   photoButton: {
     marginTop: 6,
@@ -630,9 +683,7 @@ const styles = StyleSheet.create({
   slideTrack: {
     height: SLIDE_TRACK_HEIGHT,
     borderRadius: 999,
-    backgroundColor: '#F4F4F5',
     borderWidth: 1,
-    borderColor: '#D1D5DB',
     justifyContent: 'center',
     overflow: 'hidden',
   },
@@ -645,7 +696,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
   },
   slideLabel: {
-    color: '#71717A',
     fontSize: 16,
     fontWeight: '600',
     textAlign: 'center',
@@ -662,7 +712,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,
-    shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.15,
     shadowRadius: 4,

@@ -37,6 +37,7 @@ import Slider from '@react-native-community/slider';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
 import * as Location from 'expo-location';
+import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -1488,7 +1489,8 @@ export default function WalkerScreen() {
   if (activeDelivery || (isOnline && liveWalk)) {
     const phase = isMatched ? 'matched' : isArrived ? 'arrived' : isOnTheWay ? 'on_the_way' : 'arrived';
     return (
-      <View style={styles.onlineMapShell}>
+      <View style={[styles.onlineMapShell, { backgroundColor: colors.track }]}>
+        <StatusBar style="light" />
         <MapViewContainer
           pickup={activeDelivery?.pickupPoint ?? null}
           dropoff={activeDelivery?.dropoffPoint ?? null}
@@ -1506,9 +1508,12 @@ export default function WalkerScreen() {
           <View style={styles.headerSide}>
             <SafetyHeaderButton onPress={openSafety} size={40} />
           </View>
-          <View style={styles.onlinePill} pointerEvents="none">
+          <View
+            style={[styles.onlinePill, { shadowColor: colors.shadow }]}
+            pointerEvents="none"
+          >
             <Animated.View style={[styles.onlineDot, { opacity: onlinePulse }]} />
-            <Text style={styles.onlinePillText}>Online</Text>
+            <Text style={[styles.onlinePillText, { color: colors.text }]}>Online</Text>
           </View>
           <View style={styles.headerSide}>
             <ProfileHeaderButton floating />
@@ -1594,6 +1599,7 @@ export default function WalkerScreen() {
 
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
+      <StatusBar style="dark" />
       <View style={styles.pageHeader}>
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
           {isOnline ? 'Route Active' : 'Start delivering'}
@@ -1612,7 +1618,7 @@ export default function WalkerScreen() {
           alwaysBounceVertical
           refreshControl={refreshControl}
         >
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>Where are you heading?</Text>
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Destination</Text>
           <View style={styles.placeSearch}>
             <LocationSearchBar
               placeholder="Where are you heading?"
@@ -1621,7 +1627,7 @@ export default function WalkerScreen() {
             />
           </View>
 
-          <Text style={[styles.sectionLabel, { color: colors.text }]}>How are you getting there?</Text>
+          <Text style={[styles.sectionLabel, { color: colors.text }]}>Travel mode</Text>
           <View style={styles.modeRow}>
             <TouchableOpacity
               onPress={() => {
@@ -1638,6 +1644,11 @@ export default function WalkerScreen() {
                 travelMode === 'walking' && {
                   backgroundColor: colors.selectedBg,
                   borderColor: colors.selectedBg,
+                  shadowColor: colors.shadowAccent,
+                  shadowOpacity: 0.35,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 3 },
+                  elevation: 3,
                 },
               ]}
             >
@@ -1670,6 +1681,11 @@ export default function WalkerScreen() {
                 travelMode === 'bicycling' && {
                   backgroundColor: colors.selectedBg,
                   borderColor: colors.selectedBg,
+                  shadowColor: colors.shadowAccent,
+                  shadowOpacity: 0.35,
+                  shadowRadius: 8,
+                  shadowOffset: { width: 0, height: 3 },
+                  elevation: 3,
                 },
               ]}
             >
@@ -1684,15 +1700,29 @@ export default function WalkerScreen() {
                   { color: travelMode === 'bicycling' ? colors.selectedText : colors.text },
                 ]}
               >
-                Bike / electric scooter
+                Bike / scooter
               </Text>
             </TouchableOpacity>
           </View>
 
-          <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: '#FFFFFF',
+                borderColor: colors.border,
+                borderRadius: colors.cardRadius,
+                shadowColor: colors.shadow,
+                shadowOpacity: 0.06,
+                shadowRadius: 8,
+                shadowOffset: { width: 0, height: 2 },
+                elevation: 1,
+              },
+            ]}
+          >
             <View style={styles.sliderHeader}>
               <View style={styles.sliderHeaderText}>
-                <Text style={[styles.sectionLabel, { color: colors.text }]}>How far off your route will you go?</Text>
+                <Text style={[styles.sectionLabel, { color: colors.text }]}>Detour limit</Text>
               </View>
               <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
                 <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
@@ -1726,7 +1756,14 @@ export default function WalkerScreen() {
             activeOpacity={0.85}
             style={[
               styles.button,
-              { backgroundColor: colors.buttonBg },
+              {
+                backgroundColor: colors.buttonBg,
+                shadowColor: colors.shadowAccent,
+                shadowOpacity: 0.35,
+                shadowRadius: 10,
+                shadowOffset: { width: 0, height: 4 },
+                elevation: 4,
+              },
               !canSubmit && styles.buttonDisabled,
             ]}
           >
@@ -1832,7 +1869,6 @@ const styles = StyleSheet.create({
     fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.3,
-    color: '#111827',
     marginBottom: 12,
   },
   modeRow: {
@@ -1917,6 +1953,7 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     letterSpacing: 0.2,
+    fontVariant: ['tabular-nums'],
   },
   button: {
     width: '100%',
@@ -2156,7 +2193,6 @@ const styles = StyleSheet.create({
   onlineMapShell: {
     flex: 1,
     overflow: 'visible',
-    backgroundColor: '#E5E7EB',
   },
   floatingHeader: {
     position: 'absolute',
@@ -2182,7 +2218,6 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    shadowColor: '#0F172A',
     shadowOpacity: 0.12,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 3 },
@@ -2191,7 +2226,6 @@ const styles = StyleSheet.create({
   onlinePillText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#111827',
     letterSpacing: -0.2,
   },
   onlineDot: {

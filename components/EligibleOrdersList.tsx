@@ -36,7 +36,7 @@ export default function EligibleOrdersList({
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={[styles.title, { color: colors.text }]}>Orders near your route</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Nearby orders</Text>
         <TouchableOpacity
           onPress={() =>
             Alert.alert(
@@ -74,13 +74,24 @@ export default function EligibleOrdersList({
               activeOpacity={0.85}
               style={[
                 styles.row,
-                { backgroundColor: colors.card, borderColor: colors.border },
+                {
+                  // Translucent so the frosted route sheet shows through the
+                  // list (Reel 7 glass, extended from the sheet itself).
+                  backgroundColor: 'rgba(255,255,255,0.82)',
+                  borderColor: colors.border,
+                  borderRadius: colors.cardRadius,
+                  shadowColor: colors.shadow,
+                  opacity: claiming ? 0.6 : 1,
+                },
               ]}
               accessibilityRole="button"
               accessibilityLabel={`Claim order from ${row.restaurantName} to ${row.dropoffName}`}
             >
               <View style={styles.rowCopy}>
-                <Text style={[styles.restaurant, { color: colors.text }]} numberOfLines={1}>
+                <Text
+                  style={[styles.restaurant, { color: colors.text }]}
+                  numberOfLines={2}
+                >
                   {row.restaurantName}
                 </Text>
                 <Text style={[styles.dropoff, { color: colors.muted }]} numberOfLines={1}>
@@ -173,6 +184,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 16,
     gap: 8,
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   rowCopy: {
     flex: 1,
@@ -209,6 +224,7 @@ const styles = StyleSheet.create({
   detourText: {
     fontSize: 13,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   hideButton: {
     width: 28,

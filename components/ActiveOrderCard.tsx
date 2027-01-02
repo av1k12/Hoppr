@@ -46,12 +46,23 @@ function StatusTimeline({ status, colors }: { status: OrderStatus; colors: Theme
                 ]}
               />
               {index < TIMELINE_STEPS.length - 1 ? (
-                <View
-                  style={[
-                    styles.timelineLine,
-                    { backgroundColor: index < activeIndex ? colors.accent : colors.track },
-                  ]}
-                />
+                <View style={[styles.timelineLine, { backgroundColor: colors.track }]}>
+                  {/* Goal-gradient: the segment out of the current step is
+                      already half filled, so the bar never starts at zero —
+                      Placed already shows progress toward Matched. */}
+                  {index < activeIndex ? (
+                    <View
+                      style={[styles.timelineLineFill, { backgroundColor: colors.accent }]}
+                    />
+                  ) : index === activeIndex ? (
+                    <View
+                      style={[
+                        styles.timelineLineFill,
+                        { backgroundColor: colors.accent, width: '50%' },
+                      ]}
+                    />
+                  ) : null}
+                </View>
               ) : null}
             </View>
             <Text
@@ -156,7 +167,18 @@ function ActiveOrderCardView({
   onOpenSafety,
 }: ActiveOrderCardProps) {
   return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.border,
+          borderRadius: colors.cardRadius,
+          shadowColor: colors.shadow,
+        },
+        elevation,
+      ]}
+    >
       <View style={styles.safetyHeader}>
         <StatusBadge label={statusLabel} tone={statusTone} colors={colors} />
         <SafetyHeaderButton onPress={onOpenSafety} variant="help" />
@@ -177,7 +199,16 @@ function ActiveOrderCardView({
         </Text>
       ) : null}
       {pickupCode ? (
-        <View style={[styles.pinWrap, { backgroundColor: colors.inputBg, borderColor: colors.border }]}>
+        <View
+          style={[
+            styles.pinWrap,
+            {
+              backgroundColor: colors.inputBg,
+              borderColor: colors.border,
+              borderRadius: colors.cardInnerRadius,
+            },
+          ]}
+        >
           <Text style={[styles.metaLabel, { color: colors.muted }]}>Handoff PIN</Text>
           <Text style={[styles.pickupCode, { color: colors.text }]}>{pickupCode}</Text>
           <Text style={[styles.pinHint, { color: colors.hint }]}>
@@ -194,7 +225,7 @@ function ActiveOrderCardView({
         </View>
         <View style={styles.routeCopy}>
           <Text style={[styles.metaLabel, { color: colors.muted }]}>Restaurant</Text>
-          <Text style={[styles.metaValue, { color: colors.text }]}>{restaurantName}</Text>
+          <Text style={[styles.metaValue, { color: colors.text }]} numberOfLines={2}>{restaurantName}</Text>
         </View>
       </View>
       <View style={styles.routeRow}>
@@ -203,7 +234,7 @@ function ActiveOrderCardView({
         </View>
         <View style={styles.routeCopy}>
           <Text style={[styles.metaLabel, { color: colors.muted }]}>Dropoff</Text>
-          <Text style={[styles.metaValue, { color: colors.text }]}>{dropoffName}</Text>
+          <Text style={[styles.metaValue, { color: colors.text }]} numberOfLines={2}>{dropoffName}</Text>
         </View>
       </View>
       <TouchableOpacity
@@ -261,7 +292,18 @@ function WalkerActiveOrderCardView({
 }: WalkerActiveOrderCardProps) {
   const phase = walkerPhaseMeta(orderStatus, atDorm);
   return (
-    <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
+    <View
+      style={[
+        styles.card,
+        {
+          backgroundColor: colors.card,
+          borderColor: colors.border,
+          borderRadius: colors.cardRadius,
+          shadowColor: colors.shadow,
+        },
+        elevation,
+      ]}
+    >
       <View style={styles.safetyHeader}>
         <StatusBadge
           label={phase.label}
@@ -276,7 +318,7 @@ function WalkerActiveOrderCardView({
         </View>
         <View style={styles.routeCopy}>
           <Text style={[styles.metaLabel, { color: colors.muted }]}>Pickup</Text>
-          <Text style={[styles.metaValue, { color: colors.text }]}>{pickupLocation}</Text>
+          <Text style={[styles.metaValue, { color: colors.text }]} numberOfLines={2}>{pickupLocation}</Text>
         </View>
       </View>
       <View style={[styles.routeLine, { backgroundColor: colors.border }]} />
@@ -286,7 +328,7 @@ function WalkerActiveOrderCardView({
         </View>
         <View style={styles.routeCopy}>
           <Text style={[styles.metaLabel, { color: colors.muted }]}>Dropoff</Text>
-          <Text style={[styles.metaValue, { color: colors.text }]}>{dropoffDestination}</Text>
+          <Text style={[styles.metaValue, { color: colors.text }]} numberOfLines={2}>{dropoffDestination}</Text>
         </View>
       </View>
       <TouchableOpacity
@@ -309,6 +351,10 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     marginBottom: 20,
+    shadowOpacity: 0.06,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 1,
   },
   badge: {
     alignSelf: 'flex-start',
@@ -334,7 +380,7 @@ const styles = StyleSheet.create({
   pinWrap: {
     marginTop: 16,
     borderWidth: 1,
-    borderRadius: 14,
+    borderRadius: 10,
     paddingHorizontal: 16,
     paddingVertical: 14,
     alignItems: 'center',
@@ -343,6 +389,7 @@ const styles = StyleSheet.create({
     fontSize: 36,
     fontWeight: '700',
     letterSpacing: 8,
+    fontVariant: ['tabular-nums'],
     marginTop: 6,
   },
   pinHint: {
@@ -383,9 +430,17 @@ const styles = StyleSheet.create({
     right: '-50%',
     height: 2,
     top: 8,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  timelineLineFill: {
+    height: '100%',
+    width: '100%',
+    borderRadius: 999,
   },
   timelineLabel: {
-    fontSize: 11,
+    fontSize: 12,
+    lineHeight: 15,
     textAlign: 'center',
     letterSpacing: 0.2,
   },
@@ -409,7 +464,7 @@ const styles = StyleSheet.create({
   iconChip: {
     width: 40,
     height: 40,
-    borderRadius: 12,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -432,7 +487,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 18,
     paddingVertical: 12,
-    borderRadius: 14,
+    borderRadius: 10,
     borderWidth: 1,
     minHeight: 46,
   },
