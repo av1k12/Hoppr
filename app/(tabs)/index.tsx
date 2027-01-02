@@ -149,7 +149,6 @@ export default function WalkerScreen() {
   const [destination, setDestination] = useState<SelectedLocation | null>(null);
   const [detourMeters, setDetourMeters] = useState(300);
   const [travelMode, setTravelMode] = useState<HopTravelMode>('walking');
-  const [routeOptionsOpen, setRouteOptionsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -1622,27 +1621,6 @@ export default function WalkerScreen() {
             />
           </View>
 
-          <TouchableOpacity
-            onPress={() => setRouteOptionsOpen((open) => !open)}
-            activeOpacity={0.8}
-            style={[styles.optionsToggle, { borderColor: colors.border, backgroundColor: colors.inputBg }]}
-            accessibilityRole="button"
-            accessibilityState={{ expanded: routeOptionsOpen }}
-          >
-            <View style={styles.optionsToggleCopy}>
-              <Text style={[styles.optionsToggleTitle, { color: colors.text }]}>Route options</Text>
-              <Text style={[styles.optionsToggleMeta, { color: colors.muted }]}>
-                {travelMode === 'walking' ? 'Walking' : 'Bike / scooter'} · ~{Math.round(detourMeters / 80)} min off route
-              </Text>
-            </View>
-            <Ionicons
-              name={routeOptionsOpen ? 'chevron-up' : 'chevron-down'}
-              size={18}
-              color={colors.muted}
-            />
-          </TouchableOpacity>
-          {routeOptionsOpen ? (
-          <>
           <Text style={[styles.sectionLabel, { color: colors.text }]}>How are you getting there?</Text>
           <View style={styles.modeRow}>
             <TouchableOpacity
@@ -1715,9 +1693,6 @@ export default function WalkerScreen() {
             <View style={styles.sliderHeader}>
               <View style={styles.sliderHeaderText}>
                 <Text style={[styles.sectionLabel, { color: colors.text }]}>How far off your route will you go?</Text>
-                <Text style={[styles.hint, { color: colors.hint }]}>
-                  The farther you’ll go, the more orders you’ll see.
-                </Text>
               </View>
               <View style={[styles.metricPill, { backgroundColor: colors.selectedBg }]}>
                 <Text style={[styles.metricPillText, { color: colors.selectedText }]}>
@@ -1744,8 +1719,6 @@ export default function WalkerScreen() {
               thumbTintColor={colors.accent}
             />
           </View>
-          </>
-          ) : null}
 
           <TouchableOpacity
             onPress={handleStartWalk}
@@ -1867,28 +1840,6 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 20,
   },
-  optionsToggle: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    borderWidth: 1,
-    borderRadius: 16,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    marginBottom: 20,
-  },
-  optionsToggleCopy: {
-    flex: 1,
-    gap: 2,
-  },
-  optionsToggleTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    letterSpacing: -0.2,
-  },
-  optionsToggleMeta: {
-    fontSize: 13,
-  },
   modeOption: {
     flex: 1,
     minHeight: 76,
@@ -1966,11 +1917,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     letterSpacing: 0.2,
-  },
-  hint: {
-    fontSize: 13,
-    color: '#6B7280',
-    marginTop: 4,
   },
   button: {
     width: '100%',
