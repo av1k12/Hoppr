@@ -1,5 +1,6 @@
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { MOTION } from '@/constants/motion';
 import { playSuccessSound } from '@/lib/audio';
 import { supabase } from '@/lib/supabase';
 import { Profile } from '@/types/database';
@@ -11,7 +12,6 @@ import {
   Alert,
   Animated,
   Dimensions,
-  Easing,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -64,6 +64,11 @@ export default function VerificationModal({
   const [codeError, setCodeError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  /** Peak-End: the last onboarding screen feels like a win — a success
+   *  state shows first, then the sheet closes on its own. */
+  const [verified, setVerified] = useState(false);
+  const verifiedProfileRef = useRef<Profile | null>(null);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const sheetY = useRef(new Animated.Value(SHEET_SLIDE_DISTANCE)).current;
@@ -81,6 +86,12 @@ export default function VerificationModal({
     setCodeError(null);
     setSending(false);
     setSubmitting(false);
+    setVerified(false);
+    verifiedProfileRef.current = null;
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+      successTimerRef.current = null;
+    }
   }, [visible, initialEmail]);
 
   useEffect(() => {
@@ -93,13 +104,13 @@ export default function VerificationModal({
         Animated.timing(backdropOpacity, {
           toValue: 1,
           duration: 200,
-          easing: Easing.out(Easing.quad),
+          easing: MOTION.easeOut,
           useNativeDriver: true,
         }),
         Animated.timing(sheetY, {
           toValue: 0,
-          duration: 280,
-          easing: Easing.out(Easing.cubic),
+          duration: MOTION.durationIn,
+          easing: MOTION.easeOut,
           useNativeDriver: true,
         }),
       ]).start();
@@ -112,14 +123,14 @@ export default function VerificationModal({
     Animated.parallel([
       Animated.timing(backdropOpacity, {
         toValue: 0,
-        duration: 180,
-        easing: Easing.in(Easing.quad),
+        duration: MOTION.durationOut,
+        easing: MOTION.easeOut,
         useNativeDriver: true,
       }),
       Animated.timing(sheetY, {
         toValue: SHEET_SLIDE_DISTANCE,
-        duration: 240,
-        easing: Easing.in(Easing.cubic),
+        duration: MOTION.durationOut,
+        easing: MOTION.easeOut,
         useNativeDriver: true,
       }),
     ]).start(({ finished }) => {
@@ -132,7 +143,19 @@ export default function VerificationModal({
 
   function requestClose() {
     if (closingRef.current) return;
+    if (successTimerRef.current) {
+      clearTimeout(successTimerRef.current);
+      successTimerRef.current = null;
+    }
     onClose();
+  }
+
+  /** Finish verification from the success state: hand the profile up, then
+   *  close. Used by the auto-close timer and the "Start ordering" button. */
+  function finishVerified() {
+    const profile = verifiedProfileRef.current;
+    if (profile) onVerified?.(profile);
+    requestClose();
   }
 
   function isSuccessPayload(data: unknown): boolean {
@@ -213,8 +236,9 @@ export default function VerificationModal({
 
       playSuccessSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onVerified?.(profile);
-      requestClose();
+      verifiedProfileRef.current = profile;
+      setVerified(true);
+      successTimerRef.current = setTimeout(finishVerified, 1400);
     } catch {
       setCodeError('Incorrect or expired code.');
       Alert.alert(
@@ -264,12 +288,42 @@ export default function VerificationModal({
             ]}
           >
             <View style={[styles.sheetHandle, { backgroundColor: colors.track }]} />
+            {!verified ? (
+              <Text style={[styles.stepEyebrow, { color: colors.accent }]}>
+                STEP {codeSent ? 2 : 1} OF 2
+              </Text>
+            ) : null}
             <View style={styles.sheetHeader}>
-              <Text style={[styles.sheetTitle, { color: colors.text }]}>Campus verification</Text>
-              <TouchableOpacity onPress={requestClose} hitSlop={12}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>
+                {verified ? "You're verified!" : 'Campus verification'}
+              </Text>
+              <TouchableOpacity onPress={requestClose} hitSlop={12} activeOpacity={0.8}>
                 <Ionicons name="close" size={22} color={colors.muted} />
               </TouchableOpacity>
             </View>
+            {verified ? (
+              <View style={styles.successWrap}>
+                <View style={[styles.successBadge, { backgroundColor: colors.successSoft }]}>
+                  <Ionicons name="checkmark" size={44} color={colors.success} />
+                </View>
+                <Text style={[styles.successTitle, { color: colors.text }]}>
+                  Welcome to Hoppr
+                </Text>
+                <Text style={[styles.lead, styles.successLead, { color: colors.muted }]}>
+                  Your campus email is verified. You can order food and deliver on campus now.
+                </Text>
+                <TouchableOpacity
+                  onPress={finishVerified}
+                  activeOpacity={0.85}
+                  style={[styles.button, { backgroundColor: colors.buttonBg }]}
+                >
+                  <Text style={[styles.buttonText, { color: colors.buttonText }]}>
+                    Start ordering
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <>
             <Text style={[styles.lead, { color: colors.muted }]}>
               Students share dorms, dining halls, and late-night routes. Verifying a .edu address
               keeps Hoppr limited to campus and builds trust before anyone carries a drop.
@@ -391,6 +445,8 @@ export default function VerificationModal({
                 </TouchableOpacity>
               </>
             )}
+              </>
+            )}
           </Animated.View>
         </KeyboardAvoidingView>
       </View>
@@ -427,6 +483,36 @@ const styles = StyleSheet.create({
     height: 5,
     borderRadius: 999,
     marginBottom: 14,
+  },
+  stepEyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    marginBottom: 6,
+  },
+  successWrap: {
+    alignItems: 'center',
+    paddingTop: 8,
+    paddingBottom: 8,
+  },
+  successBadge: {
+    width: 88,
+    height: 88,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  successTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  successLead: {
+    textAlign: 'center',
+    marginBottom: 20,
   },
   sheetHeader: {
     flexDirection: 'row',
