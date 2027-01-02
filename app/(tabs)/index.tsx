@@ -28,6 +28,7 @@ import { useAppStore } from '@/stores/app';
 import { ActiveWalk, CampusNode, Order, OrderMessage, OrderStatus, Profile } from '@/types/database';
 import type { RealtimePostgresChangesPayload } from '@supabase/supabase-js';
 import { useColorScheme } from '@/components/useColorScheme';
+import DeliveryCompleteCelebration from '@/components/DeliveryCompleteCelebration';
 import OrderChatModal from '@/components/OrderChatModal';
 import SafetySheetModal, { SafetyHeaderButton } from '@/components/SafetySheetModal';
 import { theme } from '@/constants/Colors';
@@ -149,6 +150,8 @@ export default function WalkerScreen() {
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [updatingOrder, setUpdatingOrder] = useState(false);
   const [chatVisible, setChatVisible] = useState(false);
+  /** Full-screen delivery celebration: set on completion, cleared by Done. */
+  const [celebration, setCelebration] = useState<{ amountCents: number | null } | null>(null);
   const [chatUnread, setChatUnread] = useState(false);
   const chatVisibleRef = useRef(false);
   const [safetyVisible, setSafetyVisible] = useState(false);
@@ -1399,7 +1402,17 @@ export default function WalkerScreen() {
       setArrivedAtDorm(false);
       playCompleteSound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      Alert.alert('Delivery complete', 'The handoff PIN was verified and the order is marked delivered.');
+      // Full-screen celebration with the payout the walker just earned:
+      // base + detour + tip, the same formula payout-walker uses
+      // server-side. The amount is corrected below if the server returns
+      // a different one.
+      const earnedCents =
+        (activeDelivery.order.base_delivery_fee ?? 0) +
+        (activeDelivery.order.detour_fee ?? 0) +
+        (activeDelivery.order.tip_amount ?? 0);
+      setCelebration({
+        amountCents: Number.isInteger(earnedCents) && earnedCents > 0 ? earnedCents : null,
+      });
 
       // Pay the walker their share (delivery + detour fees, plus tip if set)
       // via a Stripe transfer to their Connect account. The Edge Function
@@ -1423,9 +1436,10 @@ export default function WalkerScreen() {
         }
         const amountCents = Number((data as { amount_cents?: number })?.amount_cents ?? NaN);
         if (Number.isFinite(amountCents) && amountCents > 0) {
-          Alert.alert(
-            'Payout sent',
-            `Your $${(amountCents / 100).toFixed(2)} payout is on its way to your connected account.`
+          // Correct the celebration amount with the server's exact figure
+          // (only while it is still showing — a no-op if already dismissed).
+          setCelebration((current) =>
+            current ? { amountCents } : current,
           );
         }
       })();
@@ -1583,6 +1597,13 @@ export default function WalkerScreen() {
             orderId={activeDelivery.order.id}
             visible={chatVisible}
             onClose={() => setChatVisible(false)}
+          />
+        ) : null}
+        {celebration ? (
+          <DeliveryCompleteCelebration
+            colors={colors}
+            amountCents={celebration.amountCents}
+            onDone={() => setCelebration(null)}
           />
         ) : null}
       </View>
