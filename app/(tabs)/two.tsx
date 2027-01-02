@@ -1847,13 +1847,13 @@ export default function RequesterScreen() {
                 activeOpacity={0.85}
                 style={[
                   styles.recentChip,
-                  { borderColor: colors.border, backgroundColor: colors.accentSoft },
+                  { borderColor: colors.selectedBg, backgroundColor: colors.selectedBg },
                 ]}
               >
-                <Text style={[styles.recentChipTitle, { color: colors.accentText }]} numberOfLines={1}>
+                <Text style={[styles.recentChipTitle, { color: colors.selectedText }]} numberOfLines={1}>
                   {recent.restaurantName}
                 </Text>
-                <Text style={[styles.recentChipMeta, { color: colors.muted }]} numberOfLines={1}>
+                <Text style={[styles.recentChipMeta, { color: 'rgba(255,255,255,0.85)' }]} numberOfLines={1}>
                   to {recent.dropoffName}
                 </Text>
               </TouchableOpacity>
@@ -1902,7 +1902,7 @@ export default function RequesterScreen() {
           maxLength={80}
           style={[
             styles.nameInput,
-            { color: colors.text, backgroundColor: colors.accentSoft, borderColor: colors.border },
+            { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
           ]}
         />
         <Text style={[styles.hint, { color: colors.hint }]}>
@@ -1926,7 +1926,7 @@ export default function RequesterScreen() {
           multiline
           style={[
             styles.instructionsInput,
-            { color: colors.text, backgroundColor: colors.accentSoft, borderColor: colors.border },
+            { color: colors.text, backgroundColor: colors.inputBg, borderColor: colors.border },
           ]}
         />
       </View>
@@ -1967,15 +1967,15 @@ export default function RequesterScreen() {
             activeOpacity={0.85}
             style={[
               styles.receiptUploadBtn,
-              { borderColor: colors.border, backgroundColor: colors.accentSoft },
+              { borderColor: colors.selectedBg, backgroundColor: colors.selectedBg },
             ]}
           >
             {uploadingReceipt || isPickerLoading ? (
               <ActivityIndicator color={colors.text} />
             ) : (
               <>
-                <Ionicons name="image-outline" size={22} color={colors.accentText} />
-                <Text style={[styles.receiptUploadText, { color: colors.accentText }]}>
+                <Ionicons name="image-outline" size={22} color={colors.selectedText} />
+                <Text style={[styles.receiptUploadText, { color: colors.selectedText }]}>
                   Choose screenshot
                 </Text>
               </>

@@ -99,6 +99,10 @@ export default function LocationSearchBar({
   const [searched, setSearched] = useState(false);
   const [open, setOpen] = useState(false);
   const skipSearch = useRef(false);
+  // Suggestions only appear after the walker actually types. A prefilled
+  // place (default dorm, reorder) must never pop the list open on its own,
+  // including when the location bias arrives later and re-runs the search.
+  const typedRef = useRef(false);
   const appliedLabelRef = useRef<string | null>(null);
   const onSelectRef = useRef(onLocationSelect);
   onSelectRef.current = onLocationSelect;
@@ -110,6 +114,7 @@ export default function LocationSearchBar({
     if (appliedLabelRef.current === selectedLabel) return;
     appliedLabelRef.current = selectedLabel;
     skipSearch.current = true;
+    typedRef.current = false;
     setQuery(selectedLabel);
     setSuggestions([]);
     setOpen(false);
@@ -120,6 +125,13 @@ export default function LocationSearchBar({
     const trimmed = query.trim();
     if (skipSearch.current) {
       skipSearch.current = false;
+      return;
+    }
+    // Never search (or open the list) for a prefilled value. Only a query
+    // the walker typed may fetch and show suggestions.
+    if (!typedRef.current) {
+      setSuggestions([]);
+      setOpen(false);
       return;
     }
     if (trimmed.length < 2) {
@@ -207,6 +219,7 @@ export default function LocationSearchBar({
       }
 
       skipSearch.current = true;
+      typedRef.current = false;
       setQuery(name);
       setSuggestions([]);
       setOpen(false);
@@ -238,6 +251,7 @@ export default function LocationSearchBar({
       <TextInput
         value={query}
         onChangeText={(text) => {
+          typedRef.current = true;
           setQuery(text);
           setOpen(true);
         }}
