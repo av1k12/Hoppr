@@ -1,4 +1,6 @@
+import EnterFade from '@/components/EnterFade';
 import { supabase } from '@/lib/supabase';
+import { formatRelativeDate } from '@/lib/formatDate';
 import { removeRealtimeChannel } from '@/lib/realtime';
 import {
   filterVisibleMessages,
@@ -32,9 +34,7 @@ type OrderChatModalProps = {
 };
 
 function formatMessageTime(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  return formatRelativeDate(iso);
 }
 
 /** One-tap messages for the common dropoff-access cases (no typing). */
@@ -266,10 +266,11 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <KeyboardAvoidingView
-        style={[styles.root, { backgroundColor: colors.background }]}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <EnterFade>
+        <KeyboardAvoidingView
+          style={[styles.root, { backgroundColor: colors.background }]}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
         <View
           style={[
             styles.header,
@@ -289,18 +290,28 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
               onPress={handleToggleBlock}
               disabled={blockBusy}
               hitSlop={12}
+              activeOpacity={0.7}
               style={[styles.blockBtn, { backgroundColor: colors.inputBg }]}
               accessibilityRole="button"
               accessibilityLabel={isBlocked ? 'Unblock this user' : 'Block this user'}
             >
-              <Ionicons
-                name="ban-outline"
-                size={20}
-                color={isBlocked ? '#EF4444' : colors.text}
-              />
+              {blockBusy ? (
+                <ActivityIndicator color={colors.text} />
+              ) : (
+                <Ionicons
+                  name="ban-outline"
+                  size={20}
+                  color={isBlocked ? '#EF4444' : colors.text}
+                />
+              )}
             </TouchableOpacity>
           ) : null}
-          <TouchableOpacity onPress={onClose} hitSlop={12} style={[styles.closeBtn, { backgroundColor: colors.inputBg }]}>
+          <TouchableOpacity
+            onPress={onClose}
+            hitSlop={12}
+            activeOpacity={0.7}
+            style={[styles.closeBtn, { backgroundColor: colors.inputBg }]}
+          >
             <Ionicons name="close" size={20} color={colors.text} />
           </TouchableOpacity>
         </View>
@@ -415,7 +426,8 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
             )}
           </TouchableOpacity>
         </View>
-      </KeyboardAvoidingView>
+        </KeyboardAvoidingView>
+      </EnterFade>
     </Modal>
   );
 }
@@ -516,7 +528,7 @@ const styles = StyleSheet.create({
     lineHeight: 22,
   },
   bubbleTime: {
-    fontSize: 11,
+    fontSize: 12,
     marginTop: 4,
     alignSelf: 'flex-end',
   },

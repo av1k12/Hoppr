@@ -17,7 +17,6 @@ import {
 } from '@/lib/healthCheck';
 import { reportError } from '@/lib/logger';
 import { edgeFunctionErrorMessage } from '@/lib/edgeFunctions';
-import { formatRatingSummary } from '@/lib/walkerRatings';
 import { resetDevData, seedDemoScenario } from '@/lib/seedTestData';
 import { supabase } from '@/lib/supabase';
 import { useAppStore } from '@/stores/app';
@@ -123,7 +122,6 @@ export default function ProfileScreen() {
   const [personalOpen, setPersonalOpen] = useState(false);
   const [dormOpen, setDormOpen] = useState(false);
   const [earningsOpen, setEarningsOpen] = useState(false);
-  const [ratingOpen, setRatingOpen] = useState(false);
   const [devOpen, setDevOpen] = useState(false);
   const [seeding, setSeeding] = useState(false);
   const [checkingHealth, setCheckingHealth] = useState(false);
@@ -550,7 +548,7 @@ export default function ProfileScreen() {
             });
           },
         },
-        { text: 'OK' },
+        { text: 'Close' },
       ]
     );
   }
@@ -579,13 +577,13 @@ export default function ProfileScreen() {
           headerShown: true,
           headerShadowVisible: false,
           headerBackTitle: 'Back',
-          headerStyle: { backgroundColor: '#F8F9FA' },
+          headerStyle: { backgroundColor: colors.card },
           headerTintColor: colors.text,
           headerTitleStyle: { fontWeight: '700' },
         }}
       />
       {loading ? (
-        <View style={[styles.centered, { backgroundColor: '#F8F9FA' }]}>
+        <View style={[styles.centered, { backgroundColor: colors.card }]}>
           <ActivityIndicator size="large" color={colors.accent} />
           <Text style={[styles.loadingLabel, { color: colors.muted }]}>Loading account…</Text>
         </View>
@@ -595,7 +593,12 @@ export default function ProfileScreen() {
           contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + 28 }]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.headerCard, { borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.headerCard,
+              { borderColor: colors.border, shadowColor: colors.shadow },
+            ]}
+          >
             <View style={[styles.avatar, { backgroundColor: colors.accent }]}>
               <Text style={styles.avatarText}>{initialsFor(displayEmail, profile?.full_name)}</Text>
             </View>
@@ -603,7 +606,7 @@ export default function ProfileScreen() {
               <Text style={[styles.displayName, { color: colors.text }]} numberOfLines={1}>
                 {name}
               </Text>
-              <Text style={styles.subtitle} numberOfLines={1}>
+              <Text style={[styles.subtitle, { color: colors.hint }]} numberOfLines={1}>
                 {displayEmail}
               </Text>
               <View
@@ -649,6 +652,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 onPress={() => setPayoutsBanner(null)}
                 hitSlop={10}
+                activeOpacity={0.7}
                 accessibilityRole="button"
                 accessibilityLabel="Dismiss"
               >
@@ -684,6 +688,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 onPress={() => setPayoutsBanner(null)}
                 hitSlop={10}
+                activeOpacity={0.7}
                 accessibilityRole="button"
                 accessibilityLabel="Dismiss"
               >
@@ -692,7 +697,7 @@ export default function ProfileScreen() {
             </View>
           ) : null}
 
-          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Account & Identity</Text>
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Account</Text>
           <SettingsGroup colors={colors}>
             <SettingsRow
               colors={colors}
@@ -735,7 +740,7 @@ export default function ProfileScreen() {
             ) : null}
             <SettingsRow
               colors={colors}
-              title="Default Dropoff Destination"
+              title="Default dropoff"
               icon="home-outline"
               value={defaultDorm}
               expanded={dormOpen}
@@ -755,15 +760,124 @@ export default function ProfileScreen() {
             ) : null}
           </SettingsGroup>
 
-          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Delivering & earnings</Text>
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Earnings</Text>
+          {/* Bento grid: earnings tiles + rating + verification in one
+              modular grid instead of scattered rows. */}
+          <View style={styles.bento}>
+            <View style={styles.bentoRow}>
+              <View
+                style={[
+                  styles.bentoTile,
+                  styles.bentoTileWide,
+                  {
+                    backgroundColor: colors.tileDark,
+                    borderColor: colors.tileDark,
+                    shadowColor: colors.shadow,
+                  },
+                ]}
+              >
+                <Text style={[styles.bentoLabel, { color: 'rgba(255,255,255,0.7)' }]}>
+                  Total earned
+                </Text>
+                <Text style={[styles.bentoValue, { color: '#FFFFFF' }]}>
+                  {formatCents(totalEarnedCents)}
+                </Text>
+                <Text style={[styles.bentoSub, { color: 'rgba(255,255,255,0.7)' }]}>
+                  Fees + tips
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.bentoTile,
+                  {
+                    backgroundColor: colors.accent,
+                    borderColor: colors.accent,
+                    shadowColor: colors.shadowAccent,
+                  },
+                ]}
+              >
+                <Text style={[styles.bentoLabel, { color: 'rgba(255,255,255,0.85)' }]}>
+                  Deliveries
+                </Text>
+                <Text style={[styles.bentoValue, { color: '#FFFFFF' }]}>{deliveryCount}</Text>
+                <Text style={[styles.bentoSub, { color: 'rgba(255,255,255,0.85)' }]}>
+                  Completed
+                </Text>
+              </View>
+            </View>
+            <View style={styles.bentoRow}>
+              <View
+                style={[
+                  styles.bentoTile,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    shadowColor: colors.shadow,
+                  },
+                ]}
+              >
+                <Text style={[styles.bentoLabel, { color: colors.muted }]}>Rating</Text>
+                <Text style={[styles.bentoValue, { color: colors.text }]}>
+                  {(profile?.rating_count ?? 0) > 0 &&
+                  typeof profile?.rating_avg === 'number'
+                    ? profile.rating_avg.toFixed(1)
+                    : '–'}
+                </Text>
+                {(profile?.rating_count ?? 0) > 0 &&
+                typeof profile?.rating_avg === 'number' ? (
+                  <View style={styles.bentoStarsRow}>
+                    <RatingStars value={profile.rating_avg} color={colors.warning} />
+                    <Text style={[styles.bentoSub, { color: colors.muted }]}>
+                      {profile.rating_count} rating{profile.rating_count === 1 ? '' : 's'}
+                    </Text>
+                  </View>
+                ) : (
+                  <Text style={[styles.bentoSub, { color: colors.muted }]}>No ratings yet</Text>
+                )}
+              </View>
+              <TouchableOpacity
+                onPress={() => {
+                  if (!verified) setVerificationVisible(true);
+                }}
+                disabled={verified}
+                activeOpacity={0.7}
+                style={[
+                  styles.bentoTile,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: colors.border,
+                    shadowColor: colors.shadow,
+                  },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={verified ? 'Campus email verified' : 'Verify your campus email'}
+              >
+                <Text style={[styles.bentoLabel, { color: colors.muted }]}>Verification</Text>
+                <View style={styles.bentoCheckRow}>
+                  <Ionicons
+                    name={verified ? 'checkmark-circle' : 'shield-outline'}
+                    size={22}
+                    color={verified ? colors.success : colors.accent}
+                  />
+                  <Text style={[styles.bentoValueSmall, { color: colors.text }]}>
+                    {verified ? 'Verified' : 'Pending'}
+                  </Text>
+                </View>
+                <Text style={[styles.bentoSub, { color: colors.muted }]}>
+                  {verified ? 'Campus email' : 'Tap to verify'}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
           <SettingsGroup colors={colors}>
             <SettingsRow
               colors={colors}
-              title="Payouts & Earnings"
+              title="Payouts"
               icon="wallet-outline"
               value={formatCents(totalEarnedCents)}
               expanded={earningsOpen}
               onPress={() => setEarningsOpen((open) => !open)}
+              showDivider={false}
               right={
                 profile?.stripe_onboarding_complete ? (
                   <Ionicons name="checkmark-circle" size={20} color={colors.success} />
@@ -780,6 +894,7 @@ export default function ProfileScreen() {
                   deliveryFeesCents={deliveryFeesCents}
                   tipsEarnedCents={tipsEarnedCents}
                   deliveryCount={deliveryCount}
+                  showMetrics={false}
                 />
                 {completedDeliveries.length === 0 ? (
                   <EarningsEmptyState colors={colors} />
@@ -816,52 +931,13 @@ export default function ProfileScreen() {
                 </View>
               </View>
             ) : null}
-            <SettingsRow
-              colors={colors}
-              title="Hopper rating"
-              icon="star-outline"
-              value={formatRatingSummary(profile?.rating_avg, profile?.rating_count)}
-              expanded={ratingOpen}
-              onPress={() => setRatingOpen((open) => !open)}
-              right={
-                (profile?.rating_count ?? 0) > 0 &&
-                typeof profile?.rating_avg === 'number' ? (
-                  <RatingStars value={profile.rating_avg} color={colors.warning} />
-                ) : undefined
-              }
-            />
-            {ratingOpen ? (
-              <View style={[styles.expandBlock, { borderTopColor: colors.border }]}>
-                <Text style={[styles.expandValue, { color: colors.text }]}>
-                  {(profile?.rating_count ?? 0) > 0
-                    ? 'After each delivery, the requester can rate you 1–5 stars. This is your average across all rated deliveries.'
-                    : 'No ratings yet. After your first delivery, the requester can rate you 1–5 stars, and your average will show here.'}
-                </Text>
-              </View>
-            ) : null}
-            <SettingsRow
-              colors={colors}
-              title="Campus verification"
-              icon="shield-checkmark-outline"
-              value={verified ? 'Verified' : 'Pending'}
-              onPress={() => {
-                if (!verified) setVerificationVisible(true);
-              }}
-              showChevron={!verified}
-              showDivider={false}
-              right={
-                verified ? (
-                  <Ionicons name="checkmark-circle" size={20} color={colors.success} />
-                ) : undefined
-              }
-            />
           </SettingsGroup>
 
-          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Preferences & Support</Text>
+          <Text style={[styles.sectionLabel, { color: colors.muted }]}>Preferences</Text>
           <SettingsGroup colors={colors}>
             <SettingsToggleRow
               colors={colors}
-              title="Notifications & Alerts"
+              title="Notifications"
               icon="notifications-outline"
               value={pushNotificationsEnabled}
               onValueChange={handleNotificationsChange}
@@ -874,7 +950,7 @@ export default function ProfileScreen() {
             />
             <SettingsRow
               colors={colors}
-              title="Campus Safety & Emergency"
+              title="Safety & emergency"
               icon="shield-outline"
               onPress={handleSafetyPress}
             />
@@ -891,7 +967,7 @@ export default function ProfileScreen() {
           <SettingsGroup colors={colors}>
             <SettingsRow
               colors={colors}
-              title="Terms of Service"
+              title="Terms"
               icon="document-text-outline"
               onPress={() => router.push('/terms')}
             />
@@ -1016,7 +1092,7 @@ export default function ProfileScreen() {
             </>
           ) : null}
 
-          <Text style={styles.version}>Hopper v1.0.0</Text>
+          <Text style={[styles.version, { color: colors.tabInactive }]}>Hopper v1.0.0</Text>
         </ScrollView>
       )}
 
@@ -1047,7 +1123,7 @@ export default function ProfileScreen() {
       >
         <Pressable style={styles.nameModalOverlay} onPress={() => setNameEditVisible(false)}>
           <Pressable
-            style={[styles.nameModalCard, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}
+            style={[styles.nameModalCard, { backgroundColor: colors.background, borderColor: colors.border }]}
             onPress={(event) => event.stopPropagation()}
           >
             <Text style={[styles.nameModalTitle, { color: colors.text }]}>Edit name</Text>
@@ -1072,6 +1148,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 onPress={() => setNameEditVisible(false)}
                 disabled={savingName}
+                activeOpacity={0.7}
                 style={styles.nameModalBtn}
               >
                 <Text style={{ color: colors.muted, fontWeight: '600', fontSize: 16 }}>Cancel</Text>
@@ -1079,6 +1156,7 @@ export default function ProfileScreen() {
               <TouchableOpacity
                 onPress={() => void persistFullName(nameDraft)}
                 disabled={savingName}
+                activeOpacity={0.7}
                 style={styles.nameModalBtn}
               >
                 {savingName ? (
@@ -1121,7 +1199,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 14,
-    marginBottom: 22,
+    marginBottom: 20,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   avatar: {
     width: 64,
@@ -1146,7 +1228,6 @@ const styles = StyleSheet.create({
   },
   subtitle: {
     fontSize: 14,
-    color: '#6B7280',
     marginTop: 3,
   },
   badge: {
@@ -1192,6 +1273,62 @@ const styles = StyleSheet.create({
   payoutsBannerActionText: {
     fontSize: 15,
     fontWeight: '700',
+  },
+  // Bento grid (Reel 7): earnings tiles + rating + verification as one
+  // modular grid. Tiles use the one card treatment (radius 16, border 1,
+  // neutral shadow); the orange tile uses the orange-tinted shadow.
+  bento: {
+    marginBottom: 20,
+    gap: 10,
+  },
+  bentoRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  bentoTile: {
+    flex: 1,
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 14,
+    gap: 4,
+    minHeight: 104,
+    justifyContent: 'center',
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
+  },
+  bentoTileWide: {
+    flex: 1.5,
+  },
+  bentoLabel: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  bentoValue: {
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: -0.5,
+    fontVariant: ['tabular-nums'],
+  },
+  bentoValueSmall: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  bentoSub: {
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  bentoCheckRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bentoStarsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
   },
   ratingStars: {
     flexDirection: 'row',
@@ -1255,7 +1392,6 @@ const styles = StyleSheet.create({
   version: {
     textAlign: 'center',
     fontSize: 13,
-    color: '#9CA3AF',
     marginTop: 8,
     marginBottom: 12,
   },

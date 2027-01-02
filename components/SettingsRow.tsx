@@ -1,7 +1,7 @@
 import { ThemeColors } from '@/constants/Colors';
 import { Ionicons } from '@expo/vector-icons';
 import { ReactNode } from 'react';
-import { StyleSheet, Switch, TouchableOpacity, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, View } from 'react-native';
 import { Text } from '@/components/AppText';
 
 type SettingsRowProps = {
@@ -10,6 +10,10 @@ type SettingsRowProps = {
   icon?: keyof typeof Ionicons.glyphMap;
   value?: string;
   showChevron?: boolean;
+  /**
+   * Kept for callers: space (not a hairline) separates this row from the
+   * next one when true. The last row in a group passes false.
+   */
   showDivider?: boolean;
   /** When set, chevron faces down when true and forward when false. */
   expanded?: boolean;
@@ -74,26 +78,25 @@ export function SettingsRow({
 
   if (onPress) {
     return (
-      <View>
-        <TouchableOpacity
+      <View style={showDivider ? styles.rowGap : undefined}>
+        <Pressable
           onPress={onPress}
           disabled={disabled}
-          activeOpacity={0.7}
-          style={[styles.row, disabled && styles.disabled]}
+          style={({ pressed }) => [
+            styles.row,
+            pressed && !disabled && { backgroundColor: colors.inputBg },
+            disabled && styles.disabled,
+          ]}
         >
           {content}
-        </TouchableOpacity>
-        {showDivider ? (
-          <View style={[styles.divider, { backgroundColor: colors.border }]} />
-        ) : null}
+        </Pressable>
       </View>
     );
   }
 
   return (
-    <View>
+    <View style={showDivider ? styles.rowGap : undefined}>
       <View style={styles.row}>{content}</View>
-      {showDivider ? <View style={[styles.divider, { backgroundColor: colors.border }]} /> : null}
     </View>
   );
 }
@@ -114,7 +117,7 @@ export function SettingsToggleRow({
   showDivider?: boolean;
 }) {
   return (
-    <View>
+    <View style={showDivider ? styles.rowGap : undefined}>
       <View style={styles.row}>
         <View style={styles.leading}>
           {icon ? (
@@ -131,7 +134,6 @@ export function SettingsToggleRow({
           thumbColor="#FFFFFF"
         />
       </View>
-      {showDivider ? <View style={[styles.divider, { backgroundColor: colors.border }]} /> : null}
     </View>
   );
 }
@@ -144,7 +146,16 @@ export function SettingsGroup({
   colors: ThemeColors;
 }) {
   return (
-    <View style={[styles.group, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+    <View
+      style={[
+        styles.group,
+        {
+          backgroundColor: colors.background,
+          borderColor: colors.border,
+          shadowColor: colors.shadow,
+        },
+      ]}
+    >
       {children}
     </View>
   );
@@ -156,6 +167,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
     marginBottom: 20,
+    paddingVertical: 6,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   row: {
     minHeight: 52,
@@ -165,6 +181,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  // Space, not boxes: the gap between rows replaces the old hairline.
+  rowGap: {
+    marginBottom: 8,
   },
   leading: {
     flex: 1,
@@ -192,10 +212,6 @@ const styles = StyleSheet.create({
     fontSize: 15,
     maxWidth: 140,
     textAlign: 'right',
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-    marginLeft: 50,
   },
   disabled: {
     opacity: 0.5,

@@ -1,6 +1,8 @@
 import CachedImage from '@/components/CachedImage';
+import EnterFade from '@/components/EnterFade';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme, ThemeColors } from '@/constants/Colors';
+import { formatRelativeDate } from '@/lib/formatDate';
 import { recentOrderFromOrder, type RecentOrder } from '@/lib/reorder';
 import { supabase } from '@/lib/supabase';
 import { Order, OrderStatus } from '@/types/database';
@@ -29,15 +31,7 @@ function formatCents(cents: number) {
 }
 
 function formatOrderWhen(iso: string) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return 'Unknown date';
-  return date.toLocaleString(undefined, {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
+  return formatRelativeDate(iso) || 'Unknown date';
 }
 
 function orderTotalCents(order: Order) {
@@ -201,30 +195,33 @@ export default function OrderHistoryModal({
   return (
     <>
       <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-        <View style={[styles.screen, { backgroundColor: colors.background, paddingTop: insets.top + 8 }]}>
-          <View style={styles.header}>
-            {selected ? (
+        <EnterFade>
+          <View style={[styles.screen, { backgroundColor: colors.background, paddingTop: insets.top + 8 }]}>
+            <View style={styles.header}>
+              {selected ? (
+                <TouchableOpacity
+                  onPress={() => setSelected(null)}
+                  hitSlop={10}
+                  activeOpacity={0.7}
+                  style={[styles.headerIcon, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
+                >
+                  <Ionicons name="chevron-back" size={18} color={colors.text} />
+                </TouchableOpacity>
+              ) : (
+                <View style={styles.headerSpacer} />
+              )}
+              <Text style={[styles.title, { color: colors.text }]}>
+                {selected ? 'Receipt' : 'Past orders'}
+              </Text>
               <TouchableOpacity
-                onPress={() => setSelected(null)}
+                onPress={onClose}
                 hitSlop={10}
+                activeOpacity={0.7}
                 style={[styles.headerIcon, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
               >
-                <Ionicons name="chevron-back" size={18} color={colors.text} />
+                <Ionicons name="close" size={16} color={colors.text} />
               </TouchableOpacity>
-            ) : (
-              <View style={styles.headerSpacer} />
-            )}
-            <Text style={[styles.title, { color: colors.text }]}>
-              {selected ? 'Receipt' : 'Past orders'}
-            </Text>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={10}
-              style={[styles.headerIcon, { backgroundColor: colors.inputBg, borderColor: colors.border }]}
-            >
-              <Ionicons name="close" size={16} color={colors.text} />
-            </TouchableOpacity>
-          </View>
+            </View>
 
           {loading ? (
             <View style={styles.centered}>
@@ -274,7 +271,8 @@ export default function OrderHistoryModal({
               showsVerticalScrollIndicator={false}
             />
           )}
-        </View>
+          </View>
+        </EnterFade>
       </Modal>
 
       <Modal visible={Boolean(photoUri)} transparent animationType="fade" onRequestClose={() => setPhotoUri(null)}>
@@ -309,7 +307,10 @@ const HistoryOrderRow = memo(function HistoryOrderRow({
     <TouchableOpacity
       onPress={onPress}
       activeOpacity={0.85}
-      style={[styles.row, { backgroundColor: colors.card, borderColor: colors.border }]}
+      style={[
+        styles.row,
+        { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow },
+      ]}
     >
       <View style={styles.rowTop}>
         <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
@@ -395,7 +396,12 @@ function ReceiptDetail({
           </Text>
         </TouchableOpacity>
       ) : null}
-      <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.detailCard,
+          { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow },
+        ]}
+      >
         <View style={[styles.pill, { backgroundColor: tone.bg, alignSelf: 'flex-start' }]}>
           <Text style={[styles.pillText, { color: tone.fg }]}>{tone.label}</Text>
         </View>
@@ -427,7 +433,12 @@ function ReceiptDetail({
         </View>
       )}
 
-      <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.detailCard,
+          { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow },
+        ]}
+      >
         <Text style={[styles.sectionLabel, { color: colors.text }]}>Receipt</Text>
         <ReceiptLine label="Delivery fee" value={formatCents(order.base_delivery_fee)} colors={colors} />
         <ReceiptLine label="Service fee" value={formatCents(order.platform_fee)} colors={colors} />
@@ -439,7 +450,12 @@ function ReceiptDetail({
         <ReceiptLine label="Total" value={formatCents(total)} colors={colors} strong />
       </View>
 
-      <View style={[styles.detailCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.detailCard,
+          { backgroundColor: colors.card, borderColor: colors.border, shadowColor: colors.shadow },
+        ]}
+      >
         <Text style={[styles.sectionLabel, { color: colors.text }]}>Your Hopper</Text>
         {row.walker ? (
           <Text style={[styles.detailTitle, { color: colors.text }]}>{courierName}</Text>
@@ -469,7 +485,14 @@ function ReceiptLine({
       <Text style={[strong ? styles.totalLabel : styles.rowMeta, { color: strong ? colors.text : colors.muted }]}>
         {label}
       </Text>
-      <Text style={[strong ? styles.totalLabel : styles.rowMeta, { color: colors.text }]}>{value}</Text>
+      <Text
+        style={[
+          strong ? styles.totalLabel : styles.receiptValue,
+          { color: colors.text },
+        ]}
+      >
+        {value}
+      </Text>
     </View>
   );
 }
@@ -550,7 +573,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     minHeight: 52,
-    borderRadius: 16,
+    borderRadius: theme.light.cardRadius,
     marginBottom: 14,
   },
   reorderButtonText: {
@@ -559,9 +582,13 @@ const styles = StyleSheet.create({
   },
   row: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: theme.light.cardRadius,
     padding: 14,
     marginBottom: 12,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   rowTop: {
     flexDirection: 'row',
@@ -588,6 +615,7 @@ const styles = StyleSheet.create({
   rowTotal: {
     fontSize: 15,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   pill: {
     paddingHorizontal: 8,
@@ -612,10 +640,14 @@ const styles = StyleSheet.create({
   },
   detailCard: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: theme.light.cardRadius,
     padding: 16,
     marginBottom: 14,
     gap: 4,
+    shadowOpacity: 0.05,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 2,
   },
   detailTitle: {
     fontSize: 18,
@@ -639,9 +671,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingVertical: 6,
   },
+  receiptValue: {
+    fontSize: 13,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
   totalLabel: {
     fontSize: 16,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   divider: {
     height: StyleSheet.hairlineWidth,
@@ -649,7 +687,7 @@ const styles = StyleSheet.create({
   },
   photoWrap: {
     borderWidth: 1,
-    borderRadius: 16,
+    borderRadius: theme.light.cardRadius,
     overflow: 'hidden',
     marginBottom: 14,
   },
