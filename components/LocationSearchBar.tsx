@@ -260,7 +260,7 @@ export default function LocationSearchBar({
         autoCorrect={false}
         autoCapitalize="words"
         clearButtonMode="while-editing"
-        style={[styles.input, { color: colors.text }]}
+        style={[styles.input, { color: colors.text, backgroundColor: colors.inputBg }]}
       />
       {searching ? (
         <ActivityIndicator color="#FF5A1F" style={styles.spinner} size="small" />
@@ -310,7 +310,6 @@ const styles = StyleSheet.create({
     overflow: 'visible',
   },
   input: {
-    backgroundColor: '#F4F4F5',
     borderRadius: 12,
     paddingHorizontal: 16,
     fontSize: 16,

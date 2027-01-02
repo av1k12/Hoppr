@@ -58,6 +58,7 @@ import { useColorScheme } from '@/components/useColorScheme';
 import OrderChatModal from '@/components/OrderChatModal';
 import SafetySheetModal, { SafetyHeaderButton } from '@/components/SafetySheetModal';
 import { theme, ThemeColors } from '@/constants/Colors';
+import { SHEET_SPRING } from '@/constants/motion';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { Ionicons } from '@expo/vector-icons';
 import BottomSheet, {
@@ -73,13 +74,16 @@ import {
   ActivityIndicator,
   Alert,
   Image,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { Text, TextInput } from '@/components/AppText';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -127,6 +131,15 @@ const TIMELINE_STEPS: { key: OrderStatus; label: string }[] = [
 ];
 
 const DORM_ARRIVAL_MESSAGE = "I've arrived at the dorm. Please share your 4-digit PIN.";
+
+/** The Order form in steps (Reel 3, Miller's Law): restaurant → dropoff →
+ *  details → confirm. One screen, one job, one main button. */
+const ORDER_STEPS = [
+  { title: 'Choose a restaurant' },
+  { title: 'Where should it go?' },
+  { title: 'Your details' },
+  { title: 'Review your order' },
+] as const;
 
 function formatCents(cents: number) {
   return `$${(cents / 100).toFixed(2)}`;
@@ -244,12 +257,21 @@ function StatusTimeline({ status, colors }: { status: OrderStatus; colors: Theme
                 ]}
               />
               {index < TIMELINE_STEPS.length - 1 ? (
-                <View
-                  style={[
-                    styles.timelineLine,
-                    { backgroundColor: index < activeIndex ? colors.accent : colors.track },
-                  ]}
-                />
+                <View style={[styles.timelineLine, { backgroundColor: colors.track }]}>
+                  <View
+                    style={[
+                      styles.timelineLineFill,
+                      {
+                        // Progress starts partially filled (Goal-Gradient):
+                        // past segments full, the current one half, the rest
+                        // empty — never a bare zero bar.
+                        width:
+                          index < activeIndex ? '100%' : index === activeIndex ? '50%' : '0%',
+                        backgroundColor: colors.accent,
+                      },
+                    ]}
+                  />
+                </View>
               ) : null}
             </View>
             <Text
@@ -323,6 +345,10 @@ export default function RequesterScreen() {
   const [campusEmail, setCampusEmail] = useState<string | null>(null);
   const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
   const [defaultDormApplied, setDefaultDormApplied] = useState(false);
+  /** Which step of the Order form is showing (1–4), and the furthest step
+   *  reached — earlier steps stay tappable in the progress bar. */
+  const [orderStep, setOrderStep] = useState(1);
+  const [visitedStep, setVisitedStep] = useState(1);
   const activeOrderRef = useRef<ActiveOrderView | null>(null);
   const acknowledgedDropoffIds = useRef<Set<string>>(new Set());
 
@@ -633,6 +659,9 @@ export default function RequesterScreen() {
       if (reorder) {
         useAppStore.getState().setPendingReorder(null);
         applyRecentOrder(reorder);
+        // Restaurant, dropoff, and name are prefilled: land on Details.
+        setOrderStep(3);
+        setVisitedStep(3);
       }
     }, [fetchActiveOrder, applyRecentOrder])
   );
@@ -1448,6 +1477,36 @@ export default function RequesterScreen() {
     hasPickupName: pickupName.trim().length > 0,
     hasReceipt: Boolean(receiptPhotoUrl),
   });
+  // One step, one requirement: Continue stays greyed out (never hidden)
+  // until its step is done. The Place button needs the whole form.
+  const stepReady =
+    orderStep === 1
+      ? Boolean(restaurantPlace)
+      : orderStep === 2
+        ? Boolean(dropoffPlace)
+        : orderStep === 3
+          ? pickupName.trim().length > 0 && Boolean(receiptPhotoUrl)
+          : true;
+  const canPlaceOrder =
+    Boolean(restaurantPlace) &&
+    Boolean(dropoffPlace) &&
+    pickupName.trim().length > 0 &&
+    Boolean(receiptPhotoUrl) &&
+    !submitting &&
+    !uploadingReceipt &&
+    !loading &&
+    isConnected;
+  function goNextStep() {
+    const next = Math.min(ORDER_STEPS.length, orderStep + 1);
+    setOrderStep(next);
+    setVisitedStep((visited) => Math.max(visited, next));
+  }
+  function goBackStep() {
+    setOrderStep((step) => Math.max(1, step - 1));
+  }
+  function jumpToStep(step: number) {
+    if (step <= visitedStep) setOrderStep(step);
+  }
   const contentStyle = [
     styles.content,
     { paddingTop: 8, paddingBottom: 28 + TAB_BAR_HEIGHT },
@@ -1494,6 +1553,7 @@ export default function RequesterScreen() {
     if (hasRated) {
       return (
         <SafeAreaView style={styles.safeScreen} edges={['top']}>
+          <StatusBar style="dark" />
           <View style={styles.pageHeader}>
             <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
               Delivered!
@@ -1524,6 +1584,7 @@ export default function RequesterScreen() {
 
     return (
       <SafeAreaView style={styles.safeScreen} edges={['top']}>
+        <StatusBar style="dark" />
       <View style={styles.pageHeader}>
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
           Delivered!
@@ -1701,6 +1762,7 @@ export default function RequesterScreen() {
 
     return (
       <>
+        <StatusBar style="light" />
         <View style={[styles.trackingScreen, { backgroundColor: colors.background }]}>
           <MapViewContainer
             pickup={activeOrder.restaurantPoint}
@@ -1814,21 +1876,58 @@ export default function RequesterScreen() {
 
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
-    <ScrollView
-      style={[styles.screen, styles.orderScroll, { backgroundColor: '#FFFFFF' }]}
-      contentContainerStyle={[contentStyle, styles.orderFormContent]}
-      keyboardShouldPersistTaps="handled"
-      showsVerticalScrollIndicator={false}
-      alwaysBounceVertical
-      refreshControl={refreshControl}
-    >
-      <>
-      <View style={[styles.pageHeader, styles.orderFormHeader]}>
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-          Deliver to Your Dorm
-        </Text>
-        <ProfileHeaderButton />
-      </View>
+      <StatusBar style="dark" />
+      <KeyboardAvoidingView
+        style={styles.keyboardView}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}
+      >
+      <ScrollView
+        style={[styles.screen, styles.orderScroll, { backgroundColor: '#FFFFFF' }]}
+        contentContainerStyle={[styles.content, styles.orderFormContent, { paddingTop: 8, paddingBottom: 20 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical
+        refreshControl={refreshControl}
+      >
+        <View style={[styles.pageHeader, styles.orderFormHeader]}>
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+            Deliver to Your Dorm
+          </Text>
+          <ProfileHeaderButton />
+        </View>
+        <View style={styles.stepHeader}>
+          <Text style={[styles.stepEyebrow, { color: colors.accent }]}>
+            STEP {orderStep} OF {ORDER_STEPS.length}
+          </Text>
+          <Text style={[styles.stepTitle, { color: colors.text }]}>
+            {ORDER_STEPS[orderStep - 1].title}
+          </Text>
+          <View
+            style={styles.stepProgress}
+            accessibilityRole="progressbar"
+            accessibilityValue={{ min: 1, max: ORDER_STEPS.length, now: orderStep }}
+          >
+            {ORDER_STEPS.map((step, index) => (
+              <TouchableOpacity
+                key={step.title}
+                disabled={index + 1 > visitedStep}
+                onPress={() => jumpToStep(index + 1)}
+                activeOpacity={0.8}
+                style={styles.stepSegmentHit}
+              >
+                <View
+                  style={[
+                    styles.stepSegment,
+                    { backgroundColor: index < orderStep ? colors.accent : colors.track },
+                  ]}
+                />
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
+        {orderStep === 1 ? (
+          <>
       {recentOrders.length > 0 ? (
         <>
           <View style={styles.sectionLabelRow}>
@@ -1843,7 +1942,11 @@ export default function RequesterScreen() {
             {recentOrders.map((recent) => (
               <TouchableOpacity
                 key={`${recent.restaurantName}|${recent.dropoffName}`}
-                onPress={() => applyRecentOrder(recent)}
+                onPress={() => {
+                  applyRecentOrder(recent);
+                  setOrderStep(3);
+                  setVisitedStep(3);
+                }}
                 activeOpacity={0.85}
                 style={[
                   styles.recentChip,
@@ -1873,10 +1976,13 @@ export default function RequesterScreen() {
           selectedLabel={restaurantPlace?.name ?? null}
         />
       </View>
-
+          </>
+        ) : null}
+        {orderStep === 2 ? (
+          <>
       <View style={styles.sectionLabelRow}>
         <Ionicons name="location-outline" size={18} color={colors.accent} />
-        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Dropoff destination</Text>
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Dropoff</Text>
       </View>
       <View style={styles.placeSearchDropoff}>
         <LocationSearchBar
@@ -1886,10 +1992,13 @@ export default function RequesterScreen() {
           selectedLabel={dropoffPlace?.name ?? null}
         />
       </View>
-
+          </>
+        ) : null}
+        {orderStep === 3 ? (
+          <>
       <View style={styles.sectionLabelRow}>
         <Ionicons name="person-outline" size={18} color={colors.accent} />
-        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Name on your restaurant order</Text>
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Order name</Text>
       </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
@@ -1906,13 +2015,13 @@ export default function RequesterScreen() {
           ]}
         />
         <Text style={[styles.hint, { color: colors.hint }]}>
-          Required. Your Hopper uses this name to claim the bag at the restaurant.
+          Required — your Hopper uses this name to claim the bag.
         </Text>
       </View>
 
       <View style={styles.sectionLabelRow}>
         <Ionicons name="chatbox-ellipses-outline" size={18} color={colors.accent} />
-        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Drop-off instructions (optional)</Text>
+        <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Instructions (optional)</Text>
       </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <TextInput
@@ -1937,7 +2046,7 @@ export default function RequesterScreen() {
       </View>
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <Text style={[styles.hint, { color: colors.hint, marginBottom: 12 }]}>
-          Required. Show your restaurant confirmation so the Hopper can claim the right bag.
+          Required — your Hopper uses this to claim the right bag.
         </Text>
         {receiptPhotoUri ? (
           <View style={styles.receiptPreviewWrap}>
@@ -1983,11 +2092,53 @@ export default function RequesterScreen() {
           </TouchableOpacity>
         )}
       </View>
+          </>
+        ) : null}
+        {orderStep === 4 ? (
+          <>
+      <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
+        <View style={styles.sectionLabelRow}>
+          <Ionicons name="receipt-outline" size={18} color={colors.accent} />
+          <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Your order</Text>
+        </View>
+        <View style={styles.previewRow}>
+          <Text style={[styles.previewLabel, { color: colors.muted }]}>Restaurant</Text>
+          <Text style={[styles.previewValue, { color: colors.text }]} numberOfLines={2}>
+            {restaurantPlace?.name}
+          </Text>
+        </View>
+        <View style={styles.previewRow}>
+          <Text style={[styles.previewLabel, { color: colors.muted }]}>Dropoff</Text>
+          <Text style={[styles.previewValue, { color: colors.text }]} numberOfLines={2}>
+            {dropoffPlace?.name}
+          </Text>
+        </View>
+        <View style={styles.previewRow}>
+          <Text style={[styles.previewLabel, { color: colors.muted }]}>Order name</Text>
+          <Text style={[styles.previewValue, { color: colors.text }]} numberOfLines={1}>
+            {pickupName.trim()}
+          </Text>
+        </View>
+        {dropoffInstructions.trim() ? (
+          <View style={styles.previewRow}>
+            <Text style={[styles.previewLabel, { color: colors.muted }]}>Instructions</Text>
+            <Text style={[styles.previewValue, { color: colors.text }]} numberOfLines={2}>
+              {dropoffInstructions.trim()}
+            </Text>
+          </View>
+        ) : null}
+        {receiptPhotoUri ? (
+          <View style={styles.previewRow}>
+            <Text style={[styles.previewLabel, { color: colors.muted }]}>Screenshot</Text>
+            <Image source={{ uri: receiptPhotoUri }} style={styles.previewThumb} />
+          </View>
+        ) : null}
+      </View>
 
       <View style={[styles.card, { backgroundColor: '#FFFFFF', borderColor: colors.border }]}>
         <View style={styles.sectionLabelRow}>
           <Ionicons name="receipt-outline" size={18} color={colors.accent} />
-          <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Price preview</Text>
+          <Text style={[styles.sectionLabelInline, { color: colors.text }]}>Order total</Text>
         </View>
         <View style={styles.priceRow}>
           <Text style={[styles.priceLabel, { color: colors.muted }]}>Delivery fee</Text>
@@ -2014,27 +2165,57 @@ export default function RequesterScreen() {
           Delivery only — you pay the restaurant separately for the food.
         </Text>
       </View>
-
-      {missingFields.length > 0 ? (
-        <Text style={[styles.missingHint, { color: colors.muted }]}>
-          Still needed: {missingFields.join(', ')}.
-        </Text>
-      ) : null}
-
-      <TouchableOpacity
-        onPress={openCheckout}
-        disabled={submitting || uploadingReceipt || loading || !isConnected}
-        activeOpacity={0.85}
-        style={[
-          styles.button,
-          { backgroundColor: colors.buttonBg },
-          (submitting || uploadingReceipt || loading || !isConnected) && styles.buttonDisabled,
-        ]}
-      >
-        <Text style={[styles.buttonText, { color: colors.buttonText }]}>Place delivery order</Text>
-      </TouchableOpacity>
-      </>
+          </>
+        ) : null}
     </ScrollView>
+      <View style={[styles.stepFooter, { backgroundColor: '#FFFFFF', borderTopColor: colors.border }]}>
+        {orderStep === 4 && missingFields.length > 0 ? (
+          <Text style={[styles.missingHint, { color: colors.muted }]}>
+            Still needed: {missingFields.join(', ')}.
+          </Text>
+        ) : null}
+        <View style={styles.stepFooterRow}>
+          {orderStep > 1 ? (
+            <TouchableOpacity
+              onPress={goBackStep}
+              activeOpacity={0.8}
+              style={[styles.backButton, { borderColor: colors.border }]}
+            >
+              <Text style={[styles.backButtonText, { color: colors.text }]}>Back</Text>
+            </TouchableOpacity>
+          ) : (
+            <View style={styles.backButtonPlaceholder} />
+          )}
+          {orderStep < ORDER_STEPS.length ? (
+            <TouchableOpacity
+              onPress={goNextStep}
+              disabled={!stepReady}
+              activeOpacity={0.85}
+              style={[
+                styles.footerButton,
+                { backgroundColor: colors.buttonBg },
+                !stepReady && styles.buttonDisabled,
+              ]}
+            >
+              <Text style={[styles.buttonText, { color: colors.buttonText }]}>Continue</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={openCheckout}
+              disabled={!canPlaceOrder}
+              activeOpacity={0.85}
+              style={[
+                styles.footerButton,
+                { backgroundColor: colors.buttonBg },
+                !canPlaceOrder && styles.buttonDisabled,
+              ]}
+            >
+              <Text style={[styles.buttonText, { color: colors.buttonText }]}>Place delivery order</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      </View>
+      </KeyboardAvoidingView>
 
       <Modal
         visible={checkoutVisible}
@@ -2048,6 +2229,7 @@ export default function RequesterScreen() {
             ref={checkoutSheetRef}
             index={0}
             snapPoints={checkoutSnapPoints}
+            animationConfigs={SHEET_SPRING}
             enablePanDownToClose={!submitting && !uploadingReceipt}
             enableContentPanningGesture
             onChange={handleCheckoutSheetChange}
@@ -2138,6 +2320,91 @@ const styles = StyleSheet.create({
   safeScreen: {
     flex: 1,
     backgroundColor: '#FFFFFF',
+  },
+  keyboardView: {
+    flex: 1,
+  },
+  stepHeader: {
+    marginBottom: 20,
+  },
+  stepEyebrow: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    marginBottom: 6,
+  },
+  stepTitle: {
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.4,
+    marginBottom: 12,
+  },
+  stepProgress: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  stepSegmentHit: {
+    flex: 1,
+    paddingVertical: 4,
+  },
+  stepSegment: {
+    height: 4,
+    borderRadius: 999,
+  },
+  stepFooter: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 20,
+    paddingTop: 12,
+    paddingBottom: 12,
+    marginBottom: TAB_BAR_HEIGHT,
+  },
+  stepFooterRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  backButton: {
+    width: 88,
+    height: 56,
+    borderRadius: 16,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  backButtonText: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  backButtonPlaceholder: {
+    width: 88,
+  },
+  footerButton: {
+    flex: 1,
+    height: 56,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: 16,
+    marginBottom: 12,
+  },
+  previewLabel: {
+    fontSize: 14,
+    paddingTop: 1,
+  },
+  previewValue: {
+    fontSize: 14,
+    fontWeight: '600',
+    textAlign: 'right',
+    flex: 1,
+  },
+  previewThumb: {
+    width: 96,
+    height: 64,
+    borderRadius: 10,
   },
   pageHeader: {
     flexDirection: 'row',
@@ -2257,28 +2524,6 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 24,
   },
-  selectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: 14,
-    paddingHorizontal: 14,
-    borderRadius: 16,
-    borderWidth: 1,
-  },
-  selectCopy: {
-    flex: 1,
-  },
-  selectTitle: {
-    fontSize: 16,
-    fontWeight: '600',
-    letterSpacing: -0.2,
-  },
-  selectSubtitle: {
-    fontSize: 13,
-    color: '#6B7280',
-    marginTop: 2,
-  },
   emptyCard: {
     padding: 16,
     borderRadius: 16,
@@ -2305,6 +2550,7 @@ const styles = StyleSheet.create({
   priceValue: {
     fontSize: 14,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   divider: {
     height: StyleSheet.hairlineWidth,
@@ -2314,6 +2560,7 @@ const styles = StyleSheet.create({
     fontSize: 16,
     fontWeight: '700',
     letterSpacing: -0.2,
+    fontVariant: ['tabular-nums'],
   },
   metricPill: {
     paddingHorizontal: 10,
@@ -2383,6 +2630,11 @@ const styles = StyleSheet.create({
     right: '-50%',
     height: 2,
     top: 8,
+    overflow: 'hidden',
+  },
+  timelineLineFill: {
+    height: '100%',
+    borderRadius: 999,
   },
   timelineLabel: {
     fontSize: 11,
@@ -2430,7 +2682,6 @@ const styles = StyleSheet.create({
   },
   hint: {
     fontSize: 13,
-    color: '#6B7280',
   },
   nameInput: {
     borderWidth: 1,
