@@ -75,12 +75,12 @@ export default function EligibleOrdersList({
               style={[
                 styles.row,
                 {
-                  // Translucent so the frosted route sheet shows through the
-                  // list (Reel 7 glass, extended from the sheet itself).
-                  backgroundColor: 'rgba(255,255,255,0.82)',
-                  borderColor: colors.border,
+                  // Solid bold orange so the orders stand out on the map
+                  // sheet — same treatment as the Order again chips.
+                  backgroundColor: colors.selectedBg,
+                  borderColor: 'transparent',
                   borderRadius: colors.cardRadius,
-                  shadowColor: colors.shadow,
+                  shadowColor: colors.shadowAccent,
                   opacity: claiming ? 0.6 : 1,
                 },
               ]}
@@ -89,32 +89,32 @@ export default function EligibleOrdersList({
             >
               <View style={styles.rowCopy}>
                 <Text
-                  style={[styles.restaurant, { color: colors.text }]}
+                  style={[styles.restaurant, { color: colors.selectedText }]}
                   numberOfLines={2}
                 >
                   {row.restaurantName}
                 </Text>
-                <Text style={[styles.dropoff, { color: colors.muted }]} numberOfLines={1}>
+                <Text style={[styles.dropoff, { color: 'rgba(255,255,255,0.85)' }]} numberOfLines={1}>
                   to {row.dropoffName}
                 </Text>
-                <Text style={[styles.waiting, { color: colors.hint }]}>
+                <Text style={[styles.waiting, { color: 'rgba(255,255,255,0.85)' }]}>
                   {formatWaiting(row.waitingMinutes)}
                 </Text>
               </View>
               <View style={styles.rowMeta}>
-                <Text style={[styles.payout, { color: colors.success }]}>
+                <Text style={[styles.payout, { color: colors.selectedText }]}>
                   {formatPayout(row.payoutCents)}
                 </Text>
                 {row.detourMeters !== null ? (
-                  <View style={[styles.detourPill, { backgroundColor: colors.accentSoft }]}>
-                    <Text style={[styles.detourText, { color: colors.accentText }]}>
+                  <View style={[styles.detourPill, { backgroundColor: 'rgba(255,255,255,0.25)' }]}>
+                    <Text style={[styles.detourText, { color: colors.selectedText }]}>
                       +{Math.round(row.detourMeters / 80)} min
                     </Text>
                   </View>
                 ) : null}
               </View>
               {claiming ? (
-                <ActivityIndicator color={colors.accent} style={styles.hideButton} />
+                <ActivityIndicator color={colors.selectedText} style={styles.hideButton} />
               ) : (
                 <TouchableOpacity
                   onPress={() => onHide(row.order.id)}
@@ -125,7 +125,7 @@ export default function EligibleOrdersList({
                   accessibilityLabel={`Hide order from ${row.restaurantName}`}
                   hitSlop={8}
                 >
-                  <Ionicons name="close" size={18} color={colors.hint} />
+                  <Ionicons name="close" size={18} color={colors.selectedText} />
                 </TouchableOpacity>
               )}
             </TouchableOpacity>
