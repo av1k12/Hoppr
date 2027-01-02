@@ -100,19 +100,6 @@ function orderPickupName(order: Order) {
   return name && name.length > 0 ? name : 'the requester';
 }
 
-function deliverySubtitle(status: OrderStatus) {
-  if (status === 'matched') {
-    return 'Find the bag labeled with this pickup name, then confirm you have the food.';
-  }
-  if (status === 'arrived') {
-    return 'Enter the requester’s 4-digit PIN to complete the handoff.';
-  }
-  if (status === 'picked_up') {
-    return 'Head to the dropoff dorm. Tap when you’ve arrived.';
-  }
-  return 'Complete this delivery.';
-}
-
 async function hydrateDelivery(order: Order): Promise<ActiveDelivery> {
   const places = await resolveOrderPlaces(order);
 
@@ -1540,7 +1527,6 @@ export default function WalkerScreen() {
               (activeDelivery.order as { screenshot_url?: string | null }).screenshot_url ||
               null
             }
-            statusCopy={deliverySubtitle(activeDelivery.order.status)}
             pickupPhotoUri={pickupPhotoUri}
             photoError={photoError}
             pickupInput={pickupInput}

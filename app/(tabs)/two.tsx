@@ -173,21 +173,6 @@ function isUnattendedDoorDrop(order: Order) {
   );
 }
 
-function requesterStatusCopy(status: OrderStatus) {
-  switch (status) {
-    case 'pending_match':
-      return 'We’re looking for a Hopper already walking your way.';
-    case 'matched':
-      return 'A Hopper is heading to pickup. They’ll claim the bag under your pickup name.';
-    case 'picked_up':
-      return 'Your food is on the way. You’ll share a 4-digit PIN when they arrive.';
-    case 'arrived':
-      return 'Your Hopper is at the dorm. Share the 4-digit handoff PIN now.';
-    default:
-      return 'Tracking updates live.';
-  }
-}
-
 function timelineIndex(status: OrderStatus) {
   const index = TIMELINE_STEPS.findIndex((step) => step.key === status);
   return index === -1 ? 0 : index;
@@ -1759,12 +1744,6 @@ export default function RequesterScreen() {
 
   if (activeOrder) {
     const unattendedDropoff = isUnattendedDoorDrop(activeOrder.order);
-    const statusCopy = unattendedDropoff
-      ? 'Delivered: Dropped off at door. Please pick up ASAP!'
-      : activeOrder.order.status === 'arrived' ||
-          (courierArrived && activeOrder.order.status === 'picked_up')
-        ? requesterStatusCopy('arrived')
-        : requesterStatusCopy(activeOrder.order.status);
     const pickupName = activeOrder.order.pickup_name?.trim() || 'Not provided';
     const showPickupCode =
       activeOrder.order.status === 'matched' ||
@@ -1798,7 +1777,6 @@ export default function RequesterScreen() {
                   ? 'arrived'
                   : activeOrder.order.status
             }
-            statusCopy={statusCopy}
             pickupCode={showPickupCode ? activeOrder.order.pickup_code : null}
             pinLockoutMessage={pinLockoutMessage}
             onResetPin={handleResetPin}
@@ -1845,9 +1823,6 @@ export default function RequesterScreen() {
           <SafeAreaView style={[styles.safeScreen, { backgroundColor: colors.background }]}>
             <View style={{ padding: 20, gap: 12 }}>
               <Text style={[styles.title, { color: colors.text }]}>Change dropoff</Text>
-              <Text style={{ color: colors.muted }}>
-                You can move the dropoff until your Hopper picks the food up. Your Hopper will be notified.
-              </Text>
               <LocationSearchBar
                 placeholder="Search dorms or apartments"
                 onLocationSelect={setEditedDropoff}

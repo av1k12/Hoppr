@@ -243,7 +243,6 @@ export type OrderTrackingSheetProps = {
   restaurantName: string;
   pickupName: string;
   orderStatus: OrderStatus;
-  statusCopy: string;
   pickupCode?: string | null;
   /** "PIN locked until 9:41 PM" — shown under the PIN when locked out. */
   pinLockoutMessage?: string | null;
@@ -275,7 +274,6 @@ export default function OrderTrackingSheet({
   restaurantName,
   pickupName,
   orderStatus,
-  statusCopy,
   pickupCode,
   pinLockoutMessage = null,
   onResetPin,
@@ -363,9 +361,6 @@ export default function OrderTrackingSheet({
           }
         >
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{title}</Text>
-        {unattendedDropoff || isPendingMatch ? null : (
-          <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
-        )}
 
         <CompactProgress status={timelineStatus} colors={colors} />
 
@@ -390,9 +385,6 @@ export default function OrderTrackingSheet({
         {unattendedDropoff ? (
           <View style={[styles.unattendedCard, { backgroundColor: colors.inputBg }]}>
             <Text style={[styles.unattendedTitle, { color: colors.text }]}>Your order was left at the door!</Text>
-            <Text style={[styles.unattendedCopy, { color: colors.muted }]}>
-              Your Hopper left the bag at the door. Please pick it up soon.
-            </Text>
             {dropoffPhotoUrl ? (
               <TouchableOpacity
                 onPress={() => setIsDropoffPhotoVisible(true)}
@@ -570,11 +562,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     letterSpacing: -0.4,
   },
-  status: {
-    fontSize: 15,
-    lineHeight: 21,
-    marginTop: 6,
-  },
   progress: {
     flexDirection: 'row',
     marginTop: 18,
@@ -660,10 +647,6 @@ const styles = StyleSheet.create({
     lineHeight: 24,
     fontWeight: '700',
     letterSpacing: -0.3,
-  },
-  unattendedCopy: {
-    fontSize: 15,
-    lineHeight: 21,
   },
   photoButton: {
     marginTop: 6,

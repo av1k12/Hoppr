@@ -18,7 +18,6 @@ export type CourierDeliveryPanelProps = {
   dropoffDestination: string;
   dropoffInstructions?: string | null;
   pickupName: string;
-  statusCopy: string;
   receiptPhotoUrl?: string | null;
   pickupPhotoUri: string | null;
   photoError: string | null;
@@ -60,7 +59,6 @@ export default function CourierDeliveryPanel({
   dropoffDestination,
   dropoffInstructions = null,
   pickupName,
-  statusCopy,
   receiptPhotoUrl = null,
   pickupPhotoUri,
   photoError,
@@ -116,7 +114,6 @@ export default function CourierDeliveryPanel({
         <View style={styles.topBar}>
           <View style={styles.topCopy}>
             <Text style={[styles.title, { color: colors.text }]}>{title}</Text>
-            <Text style={[styles.status, { color: colors.muted }]}>{statusCopy}</Text>
           </View>
         </View>
 
@@ -142,14 +139,6 @@ export default function CourierDeliveryPanel({
         {sheet ? null : map}
 
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }, elevation]}>
-          <View style={styles.detailRow}>
-            <Ionicons name="person-outline" size={18} color={colors.muted} />
-            <View style={styles.detailCopy}>
-              <Text style={[styles.detailValue, { color: colors.text }]}>
-                Pick up for {pickupName}
-              </Text>
-            </View>
-          </View>
           <View style={styles.detailRow}>
             <Ionicons name="restaurant-outline" size={18} color={colors.muted} />
             <View style={styles.detailCopy}>
@@ -205,9 +194,6 @@ export default function CourierDeliveryPanel({
 
           {phase === 'matched' ? (
             <>
-              <Text style={[styles.sectionHint, { color: colors.muted }]}>
-                Photograph the order so the receipt is clearly visible, then confirm pickup.
-              </Text>
               {pickupPhotoUri ? (
                 <CachedImage uri={pickupPhotoUri} style={styles.photoPreview} highPriority />
               ) : (
@@ -273,7 +259,7 @@ export default function CourierDeliveryPanel({
                 style={styles.quietLink}
               >
                 <Text style={[styles.quietLinkText, { color: colors.muted }]}>
-                  Can’t pick this up? Release order
+                  Release order
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity
@@ -283,7 +269,7 @@ export default function CourierDeliveryPanel({
                 style={styles.quietLink}
               >
                 <Text style={[styles.quietLinkText, { color: colors.muted }]}>
-                  Problem at the restaurant? Cancel &amp; refund
+                  Cancel &amp; refund
                 </Text>
               </TouchableOpacity>
             </>
@@ -291,9 +277,6 @@ export default function CourierDeliveryPanel({
 
           {phase === 'arrived' ? (
             <>
-              <Text style={[styles.sectionHint, { color: colors.muted }]}>
-                Ask the requester for their 4-digit PIN to complete the handoff.
-              </Text>
               <PinInput
                 value={pickupInput}
                 onChangeText={onChangePickupInput}
@@ -317,11 +300,7 @@ export default function CourierDeliveryPanel({
                 <Text style={[styles.sectionHint, { color: colors.muted }]}>
                   {pinLockoutMessage} — ask the requester to reset the PIN.
                 </Text>
-              ) : (
-                <Text style={[styles.sectionHint, { color: colors.hint }]}>
-                  Enter the code from the requester at the door.
-                </Text>
-              )}
+              ) : null}
               <TouchableOpacity
                 onPress={onCompleteDelivery}
                 disabled={!canCompleteDelivery && isConnected}
@@ -547,11 +526,6 @@ const styles = StyleSheet.create({
     fontSize: 22,
     fontWeight: '700',
     letterSpacing: -0.4,
-  },
-  status: {
-    fontSize: 15,
-    lineHeight: 21,
-    marginTop: 6,
   },
   card: {
     borderRadius: 20,
