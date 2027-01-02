@@ -1,8 +1,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
+  checkGlobalUserLimit,
+  checkVerifyIpLimit,
   checkVerifyLimit,
   clearRateLimit,
+  clientIpFromHeaders,
   createSupabaseRateLimitStore,
   recordFailedVerifyAttempt,
 } from '../_shared/rateLimit.ts';
@@ -45,9 +48,24 @@ Deno.serve(async (req) => {
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    // The per-IP verify cap runs before the user lookup: unknown addresses
+    // return 400 below, and a bot rotating unknown emails must still
+    // consume IP quota. The per-user global check runs after the lookup,
+    // since it needs the user id.
+    const verifyIpLimit = await checkVerifyIpLimit(admin, clientIpFromHeaders(req.headers));
+    if (!verifyIpLimit.allowed) {
+      return jsonResponse({ error: 'Too many attempts. Try again in a bit.' }, 429);
+    }
+
     const userId = await resolveUserIdByEmail(admin, supabaseUrl, serviceRoleKey, email);
     if (!userId) {
       return jsonResponse({ error: 'Incorrect or expired code.' }, 400);
+    }
+
+    const globalLimit = await checkGlobalUserLimit(admin, userId);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
     }
 
     // Max 5 wrong guesses per issued code (see _shared/rateLimit.ts).

@@ -6,8 +6,15 @@ import {
 } from '../_shared/campusEmail.ts';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
+  checkCodeSendUserLimit,
+  checkGlobalRateLimit,
+  checkGlobalUserLimit,
   checkSendLimit,
+  clientIpFromHeaders,
+  codeSendIpLimitKey,
+  CODE_IP_WINDOW_MS,
   createSupabaseRateLimitStore,
+  MAX_CODE_SENDS_PER_IP_PER_HOUR,
   recordSuccessfulSend,
 } from '../_shared/rateLimit.ts';
 import { resolveUserIdByEmail } from '../_shared/resolveUserByEmail.ts';
@@ -44,6 +51,23 @@ Deno.serve(async (req) => {
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const rateLimitStore = createSupabaseRateLimitStore(admin);
 
+    // Unauthenticated callers have no user id yet, so the per-IP
+    // code-send cap (600/hr) is the only bot identity here — and it must
+    // run before the lookup, because unknown addresses return success
+    // below (no enumeration) and would otherwise consume nothing.
+    const resetIp = clientIpFromHeaders(req.headers);
+    if (resetIp) {
+      const ipLimit = await checkGlobalRateLimit(
+        admin,
+        codeSendIpLimitKey(resetIp),
+        MAX_CODE_SENDS_PER_IP_PER_HOUR,
+        CODE_IP_WINDOW_MS / 1000
+      );
+      if (!ipLimit.allowed) {
+        return jsonResponse({ error: 'Too many codes requested. Try again in a bit.' }, 429);
+      }
+    }
+
     // Checked before the user lookup so unknown and known addresses behave
     // identically (no account enumeration). Max 5 code emails per address
     // per hour (see _shared/rateLimit.ts).
@@ -61,6 +85,17 @@ Deno.serve(async (req) => {
     // Always succeed when the email looks valid so callers cannot enumerate accounts.
     if (!userId) {
       return jsonResponse({ success: true });
+    }
+
+    const globalLimit = await checkGlobalUserLimit(admin, userId);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
+    // Per-account leg only: the per-IP leg already ran before the lookup,
+    // and calling checkCodeSendLimits here would count it twice per request.
+    const codeSendLimit = await checkCodeSendUserLimit(admin, userId);
+    if (!codeSendLimit.allowed) {
+      return jsonResponse({ error: 'Too many codes requested. Try again in a bit.' }, 429);
     }
 
     const code = randomFourDigitCode();

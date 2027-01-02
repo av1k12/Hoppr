@@ -1,6 +1,7 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { authenticateRequest } from '../_shared/auth.ts';
+import { checkGlobalUserLimit } from '../_shared/rateLimit.ts';
 import { getStripeSecretKey, stripeRequest } from '../_shared/stripe.ts';
 
 const DEFAULT_RETURN_URL = 'campusdelivery://profile?connect=return';
@@ -54,6 +55,10 @@ Deno.serve(async (req) => {
       DEFAULT_REFRESH_URL;
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    const globalLimit = await checkGlobalUserLimit(admin, user.id);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
     const { data: profile, error: profileError } = await admin
       .from('profiles')
       .select('id, email, stripe_account_id, stripe_onboarding_complete')

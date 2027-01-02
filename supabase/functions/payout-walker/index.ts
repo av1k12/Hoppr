@@ -6,6 +6,7 @@ import {
   getStripeSecretKey,
   stripeRequest,
 } from '../_shared/stripe.ts';
+import { checkGlobalUserLimit } from '../_shared/rateLimit.ts';
 
 /**
  * POST /payout-walker
@@ -52,6 +53,10 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    const globalLimit = await checkGlobalUserLimit(admin, user.id);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
     const { data: order, error: orderError } = await admin
       .from('orders')
       .select(

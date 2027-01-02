@@ -6,7 +6,10 @@ import {
 } from '../_shared/campusEmail.ts';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
+  checkCodeSendLimits,
+  checkGlobalUserLimit,
   checkSendLimit,
+  clientIpFromHeaders,
   createSupabaseRateLimitStore,
   recordSuccessfulSend,
 } from '../_shared/rateLimit.ts';
@@ -59,6 +62,15 @@ Deno.serve(async (req) => {
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    const globalLimit = await checkGlobalUserLimit(admin, user.id);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
+    const codeSendLimit = await checkCodeSendLimits(admin, user.id, clientIpFromHeaders(req.headers));
+    if (!codeSendLimit.allowed) {
+      return jsonResponse({ error: 'Too many codes requested. Try again in a bit.' }, 429);
+    }
 
     // Max 5 code emails per address per hour (see _shared/rateLimit.ts).
     const sendLimit = await checkSendLimit(rateLimitStore, email, 'campus', Date.now());

@@ -1,8 +1,11 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import {
+  checkGlobalUserLimit,
+  checkVerifyIpLimit,
   checkVerifyLimit,
   clearRateLimit,
+  clientIpFromHeaders,
   createSupabaseRateLimitStore,
   recordFailedVerifyAttempt,
 } from '../_shared/rateLimit.ts';
@@ -55,6 +58,15 @@ Deno.serve(async (req) => {
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
     const rateLimitStore = createSupabaseRateLimitStore(admin);
+
+    const globalLimit = await checkGlobalUserLimit(admin, user.id);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
+    const verifyIpLimit = await checkVerifyIpLimit(admin, clientIpFromHeaders(req.headers));
+    if (!verifyIpLimit.allowed) {
+      return jsonResponse({ error: 'Too many attempts. Try again in a bit.' }, 429);
+    }
 
     // Max 5 wrong guesses per issued code (see _shared/rateLimit.ts).
     const verifyLimit = await checkVerifyLimit(rateLimitStore, email, 'campus', Date.now());

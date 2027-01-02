@@ -2,6 +2,7 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.49.1';
 import { corsHeaders, jsonResponse } from '../_shared/cors.ts';
 import { authenticateRequest } from '../_shared/auth.ts';
 import { getStripeSecretKey, stripeRequest } from '../_shared/stripe.ts';
+import { checkGlobalUserLimit } from '../_shared/rateLimit.ts';
 
 /** Order statuses that can still be refunded (before the food is picked up). */
 const REFUNDABLE_STATUSES = ['pending_match', 'matched'] as const;
@@ -59,6 +60,10 @@ Deno.serve(async (req) => {
     }
 
     const admin = createClient(supabaseUrl, serviceRoleKey);
+    const globalLimit = await checkGlobalUserLimit(admin, user.id);
+    if (!globalLimit.allowed) {
+      return jsonResponse({ error: 'Too many requests. Try again in a few minutes.' }, 429);
+    }
     const { data: order, error: orderError } = await admin
       .from('orders')
       .select(
