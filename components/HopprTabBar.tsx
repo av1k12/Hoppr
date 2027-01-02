@@ -2,6 +2,7 @@ import { TAB_HIGHLIGHT_SPRING } from '@/constants/motion';
 import { TAB_BAR_HEIGHT } from '@/constants/tabBar';
 import { useColorScheme } from '@/components/useColorScheme';
 import { theme } from '@/constants/Colors';
+import { BlurView } from 'expo-blur';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -16,6 +17,11 @@ import Animated, {
  * (Reel 1): a stretchy highlight that stretches toward the next tab, then
  * snaps into place. The bar itself stays standard — no bending, no custom
  * nav pattern (Reel 3, Jakob's Law).
+ *
+ * The bar is glass (Reel 9, step 6): a light blur over a translucent white,
+ * so scrolled content shows through frosted instead of a solid slab. Same
+ * treatment as the route and tracking sheets (intensity 80, light tint).
+ * No drop shadow — the hairline top border is the separation.
  *
  * Props are the tab-bar props expo-router passes to a custom `tabBar`
  * (state, descriptors, emitter, navigateToTab, insets), typed structurally
@@ -78,7 +84,6 @@ export default function HopprTabBar({ state, descriptors, emitter, navigateToTab
       style={[
         styles.bar,
         {
-          backgroundColor: colors.tabBar,
           borderTopColor: colors.border,
           // The bar is absolute over the screen, so it must carry the
           // bottom safe-area inset itself — otherwise the home indicator
@@ -89,6 +94,9 @@ export default function HopprTabBar({ state, descriptors, emitter, navigateToTab
         },
       ]}
     >
+      {/* Glass: the blur fills the bar; the pill and tabs paint above it.
+          No solid background here on purpose — the bar is translucent. */}
+      <BlurView intensity={80} tint="light" style={styles.blurBackground} />
       <Animated.View
         pointerEvents="none"
         style={[
@@ -156,6 +164,14 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     elevation: 0,
     shadowOpacity: 0,
+  },
+  blurBackground: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(255,255,255,0.65)',
   },
   pill: {
     position: 'absolute',
