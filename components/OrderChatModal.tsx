@@ -265,7 +265,7 @@ export default function OrderChatModal({ orderId, visible, onClose }: OrderChatM
   }
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
       <EnterFade>
         <KeyboardAvoidingView
           style={[styles.root, { backgroundColor: colors.background }]}
