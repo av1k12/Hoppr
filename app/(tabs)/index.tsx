@@ -1423,8 +1423,15 @@ export default function WalkerScreen() {
           body: { order_id: activeDelivery.order.id },
         });
         if (error) {
-          const message = String(error.message ?? '');
-          if (/payout setup|payout account|onboarding/i.test(message)) {
+          // Read the server's actual reason from the response body: a
+          // FunctionsHttpError's own message is just the generic
+          // "Edge Function returned a non-2xx status code", which never
+          // matches the setup check below — so a 409 from an incomplete
+          // payout setup used to go silently to Sentry (HOPPR-3) instead
+          // of telling the walker to finish setup.
+          const serverMessage = await edgeFunctionErrorMessage(error);
+          const message = serverMessage ?? String(error.message ?? '');
+          if (/payout setup|set up payouts|payout account|onboarding/i.test(message)) {
             Alert.alert(
               'Payout setup needed',
               'Your delivery is complete, but your payout could not be sent. Finish payout setup in your Profile to receive your earnings.'
