@@ -1600,7 +1600,15 @@ export default function WalkerScreen() {
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
       <StatusBar style="dark" />
-      <View style={styles.pageHeader}>
+      {/* Fixed white header: the title row stays pinned below the status
+          bar, and the form scrolls behind it — scrolled content disappears
+          under this opaque header instead of sliding over the title. */}
+      <View
+        style={[
+          styles.pageHeader,
+          { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+        ]}
+      >
         <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
           {isOnline ? 'Route Active' : 'Start delivering'}
         </Text>
@@ -1814,10 +1822,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   orderScroll: {
-    overflow: 'visible',
+    flex: 1,
   },
   orderFormContent: {
-    overflow: 'visible',
+    // No overflow visible here on purpose: with it, scrolled content
+    // painted outside the ScrollView's frame, over the fixed header and
+    // the status bar. Clipped, content slides under the opaque header.
   },
   placeSearch: {
     zIndex: 50,

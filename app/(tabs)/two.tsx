@@ -1888,28 +1888,17 @@ export default function RequesterScreen() {
   return (
     <SafeAreaView style={styles.safeScreen} edges={['top']}>
       <StatusBar style="dark" />
-      {/* Fixed header: it used to live inside the ScrollView, so scrolling
-          the form slid the title and avatar up under the status bar. It
-          stays pinned below the status bar now; only the steps scroll. */}
-      <View style={styles.pageHeader}>
-        <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
-          Deliver to Your Dorm
-        </Text>
-        <ProfileHeaderButton />
-      </View>
-      <KeyboardAvoidingView
-        style={styles.keyboardView}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        keyboardVerticalOffset={0}
-      >
-      <ScrollView
-        style={[styles.screen, styles.orderScroll, { backgroundColor: '#FFFFFF' }]}
-        contentContainerStyle={[styles.content, styles.orderFormContent, { paddingTop: 8, paddingBottom: 20 }]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-        alwaysBounceVertical
-        refreshControl={refreshControl}
-      >
+      {/* Fixed white header: the title and the step indicator stay pinned
+          below the status bar, and the form scrolls behind them — scrolled
+          content disappears under this opaque header instead of sliding
+          over the title text. */}
+      <View style={[styles.fixedHeader, { borderBottomColor: colors.border }]}>
+        <View style={styles.pageHeader}>
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>
+            Deliver to Your Dorm
+          </Text>
+          <ProfileHeaderButton />
+        </View>
         <View style={styles.stepHeader}>
           <Text style={[styles.stepEyebrow, { color: colors.accent }]}>
             STEP {orderStep} OF {ORDER_STEPS.length}
@@ -1940,6 +1929,20 @@ export default function RequesterScreen() {
             ))}
           </View>
         </View>
+      </View>
+      <KeyboardAvoidingView
+        style={styles.keyboardView}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={0}
+      >
+      <ScrollView
+        style={[styles.screen, styles.orderScroll, { backgroundColor: '#FFFFFF' }]}
+        contentContainerStyle={[styles.content, styles.orderFormContent, { paddingTop: 8, paddingBottom: 20 }]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+        alwaysBounceVertical
+        refreshControl={refreshControl}
+      >
         {orderStep === 1 ? (
           <>
       {recentOrders.length > 0 ? (
@@ -2346,8 +2349,13 @@ const styles = StyleSheet.create({
   keyboardView: {
     flex: 1,
   },
+  fixedHeader: {
+    backgroundColor: '#FFFFFF',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    paddingBottom: 12,
+  },
   stepHeader: {
-    marginBottom: 20,
+    paddingHorizontal: 20,
   },
   stepEyebrow: {
     fontSize: 11,
@@ -2451,10 +2459,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
   },
   orderScroll: {
-    overflow: 'visible',
+    flex: 1,
   },
   orderFormContent: {
-    overflow: 'visible',
+    // No overflow visible here on purpose: with it, scrolled content
+    // painted outside the ScrollView's frame, over the fixed header and
+    // the status bar. Clipped, content slides under the opaque header.
   },
   placeSearch: {
     zIndex: 50,
