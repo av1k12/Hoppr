@@ -1766,7 +1766,13 @@ export default function WalkerScreen() {
 
           <TouchableOpacity
             onPress={handleStartWalk}
-            disabled={!canSubmit && isConnected}
+            // No destination means a dead button, whatever the connection.
+            // The old condition (`!canSubmit && isConnected`) left it
+            // tappable whenever the phone was offline, so it answered with
+            // an alert instead of staying greyed out. With a destination
+            // entered but offline it stays tappable so the offline alert
+            // can still explain why.
+            disabled={!destination || submitting || loading}
             activeOpacity={0.85}
             style={[
               styles.button,

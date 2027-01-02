@@ -13,7 +13,6 @@ import BottomSheet, {
   type BottomSheetBackdropProps,
   type BottomSheetBackgroundProps,
 } from '@gorhom/bottom-sheet';
-import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import * as ImagePicker from 'expo-image-picker';
@@ -123,10 +122,11 @@ export default function SafetySheetModal({
     bottomSheetRef.current?.close();
   }
 
-  // Frosted glass, same treatment as the Deliver route sheet.
+  // Plain solid white, as before — the frosted-glass background made the
+  // whole sheet read gray over the dimmed backdrop.
   const renderBackground = useCallback(
     ({ style }: BottomSheetBackgroundProps) => (
-      <BlurView intensity={80} tint="light" style={[style, styles.background]} />
+      <View style={[style, styles.background]} />
     ),
     [],
   );
@@ -674,7 +674,7 @@ export function SafetyHeaderButton({
 
 const styles = StyleSheet.create({
   background: {
-    backgroundColor: 'rgba(255,255,255,0.7)',
+    backgroundColor: '#FFFFFF',
     borderTopLeftRadius: 28,
     borderTopRightRadius: 28,
     overflow: 'hidden',

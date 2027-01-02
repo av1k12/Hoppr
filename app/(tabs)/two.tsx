@@ -1961,8 +1961,12 @@ export default function RequesterScreen() {
                 key={`${recent.restaurantName}|${recent.dropoffName}`}
                 onPress={() => {
                   applyRecentOrder(recent);
-                  setOrderStep(3);
-                  setVisitedStep(3);
+                  // Land on step 2, not step 3: the dropoff stays prefilled
+                  // from the last order, but the student still sees the
+                  // "Where should it go?" page and can confirm or change it
+                  // instead of it being silently skipped.
+                  setOrderStep(2);
+                  setVisitedStep(2);
                 }}
                 activeOpacity={0.85}
                 style={[
