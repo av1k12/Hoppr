@@ -452,7 +452,13 @@ export default function WalkerScreen() {
       );
       setEligibleOrders(sortEligibleOrders(rows));
     } catch (error: any) {
-      reportError(error, { message: 'Failed to load pending dropoff orders' });
+      // A tripped global rate limit is transient: the next 15s tick
+      // retries, and the list just stays as it is. Do not report it —
+      // reporting every poll would spam Sentry for a self-healing blip.
+      const message = typeof error?.message === 'string' ? error.message : '';
+      if (!message.includes('Too many requests')) {
+        reportError(error, { message: 'Failed to load pending dropoff orders' });
+      }
     } finally {
       setEligibleOrdersLoading(false);
     }
